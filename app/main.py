@@ -776,6 +776,27 @@ def search_molds(
     return {"items": rows, "total": total, "offset": offset}
 
 
+@app.get("/api/molds/parts")
+def list_parts_bulk(ids: str = Query(default=""), user: Dict[str, Any] = Depends(get_current_user)):
+    """여러 금형의 하위 품목을 한 번에 (하위 품목 전체보기용, 최대 100개 금형)"""
+    id_list = [int(x) for x in re.findall(r"\d+", ids)][:100]
+    if not id_list:
+        return {"parts": {}}
+    q = supabase.table("molds").select("id").in_("id", id_list)
+    if user.get("role") == "vendor":
+        q = q.eq("current_warehouse", (user.get("assigned_location") or "").strip())
+    allowed = [r["id"] for r in (q.execute().data or [])]
+    out: Dict[str, List[Dict[str, Any]]] = {str(i): [] for i in allowed}
+    if allowed:
+        rows = (
+            supabase.table("mold_parts").select("mold_id, line_no, dw_no, mold_no, part_description, qty")
+            .in_("mold_id", allowed).order("line_no").limit(5000).execute().data or []
+        )
+        for r in rows:
+            out[str(r["mold_id"])].append({k: r.get(k) for k in ("line_no", "dw_no", "mold_no", "part_description", "qty")})
+    return {"parts": out}
+
+
 @app.get("/api/molds/{mold_id}")
 def get_mold_detail(mold_id: int, user: Dict[str, Any] = Depends(get_current_user)):
     mold = _get_mold_or_404(mold_id, user)

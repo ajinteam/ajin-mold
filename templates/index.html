@@ -143,6 +143,17 @@
     #modelList input { width: auto; margin: 0; }
     .qrcard { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #fff; }
     .qrcard .sbtns { margin-top: 6px; }
+    tr.subrow > td { background: #f8fafc; padding: 6px 10px 10px 40px; }
+    table.sub { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.sub th, table.sub td { border: 1px solid #e2e8f0; padding: 4px 8px; text-align: left; display: table-cell; width: auto; }
+    table.sub th { background: #eef2f7; }
+    #photoFull { position: fixed; inset: 0; background: #000; z-index: 300; display: flex; flex-direction: column; touch-action: pan-y; user-select: none; }
+    #photoFull .pf-top, #photoFull .pf-bot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; color: #fff; font-size: 14px; }
+    #photoFull .pf-mid { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    #photoFull img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    #photoFull .pf-nav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,.18); color: #fff; border: 0; font-size: 28px; width: 44px; height: 64px; border-radius: 10px; padding: 0; }
+    #photoFull .pf-nav.l { left: 6px; } #photoFull .pf-nav.r { right: 6px; }
+    #photoFull button.pf-b { background: rgba(255,255,255,.15); color: #fff; border: 1px solid rgba(255,255,255,.3); padding: 8px 12px; }
     #tabQr .row button.mini, .qrcard .row button { width: auto !important; flex: 0 0 auto !important; }
     table.mt { width: 100%; border-collapse: collapse; font-size: 13px; }
     .mt th { background: #e8eef6; border: 1px solid #cbd5e1; padding: 8px 6px; white-space: nowrap; text-align: center; }
@@ -201,7 +212,7 @@
     #toast {
       position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
       background: rgba(15,23,42,.92); color: #fff; padding: 10px 16px;
-      border-radius: 999px; font-size: 14px; z-index: 100; display: none;
+      border-radius: 999px; font-size: 14px; z-index: 400; display: none;
       max-width: 90vw; text-align: center;
     }
     .muted { color: var(--muted); }
@@ -369,6 +380,8 @@
           <span id="listInfo" class="muted small"></span>
           <span style="display:flex; gap:6px; flex:0 0 auto;">
             <button class="mini" onclick="selectVisible()">화면 전체 선택</button>
+            <button class="mini" onclick="showAllParts()">하위 품목 전체보기</button>
+            <button class="mini" onclick="hideAllParts()">하위 품목 해제</button>
             <button class="mini" onclick="clearQueue()">전체 비우기</button>
           </span>
         </div>
@@ -478,6 +491,16 @@
 
 <div id="modalBack" class="hidden" onclick="if(event.target===this) closeModal()"><div id="modalBox"></div></div>
 <div id="qrFileHost" style="position:absolute; left:-9999px; top:0; width:320px;"></div>
+<div id="photoFull" class="hidden">
+  <div class="pf-top"><span id="pfCount"></span><button class="pf-b" onclick="closeFull()">✕ 닫기</button></div>
+  <div class="pf-mid">
+    <button class="pf-nav l" onclick="stepFull(-1)">‹</button>
+    <img id="pfImg" alt="">
+    <button class="pf-nav r" onclick="stepFull(1)">›</button>
+  </div>
+  <div class="pf-bot"><span id="pfInfo" class="small"></span>
+    <span style="display:flex; gap:6px;"><button class="pf-b" onclick="downloadPhoto(FULL.id)">⬇ 저장</button><button class="pf-b" onclick="deletePhoto(FULL.id)">🗑 삭제</button></span></div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -523,7 +546,8 @@ function dropLayer(t) {               // 화면 안의 버튼으로 닫을 때 �
 window.addEventListener("popstate", () => {
   if (SKIP_POP > 0) { SKIP_POP--; return; }
   const t = LAYERS.pop();
-  if (t === "modal") closeModal(true);
+  if (t === "pfull") closeFull(true);
+  else if (t === "modal") closeModal(true);
   else if (t === "scan") stopScanner(true);
   else if (t === "tab") switchTab("field", true);
 });
@@ -771,6 +795,7 @@ function buildListParams() {
 async function loadMolds(reset = true, useSaved = false) {
   const seq = ++LOAD_SEQ;
   if (reset) {
+    EXP_PARTS = false;
     if (!useSaved) LIST.params = buildListParams();
     LIST.offset = 0;
   }
@@ -795,7 +820,9 @@ async function resetFilters() {
   if (!(CURRENT_USER && CURRENT_USER.role === "vendor")) wh.value = "";
   SELECTED_MODELS = new Set();
   QUEUE = [];                         // 선택된 금형도 해제
+  EXP_PARTS = false;
   Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
+  Object.keys(PARTS_CACHE).forEach(k => delete PARTS_CACHE[k]);
   LOAD_SEQ++;
   CURRENT_MOLDS = [];
   LIST = { offset: 0, total: 0, params: "", loaded: false };
@@ -827,6 +854,40 @@ function moldRowHtml(m) {
   </tr>`;
 }
 
+// ---------- 하위 품목 전체보기 / 해제 ----------
+let EXP_PARTS = false;
+const PARTS_CACHE = {};
+function subRowHtml(m) {
+  if (!EXP_PARTS || !(m.part_count > 1)) return "";
+  const ps = PARTS_CACHE[m.id];
+  if (!ps) return `<tr class="subrow"><td colspan="10" class="muted small">하위 품목 불러오는 중...</td></tr>`;
+  return `<tr class="subrow"><td colspan="10"><table class="sub"><thead><tr><th>No</th><th>D.W No</th><th>MOLD No</th><th>부품 설명</th><th>수량</th></tr></thead><tbody>
+    ${ps.map(p => `<tr><td>${esc(p.line_no)}</td><td>${esc(p.dw_no)}</td><td>${esc(p.mold_no)}</td><td>${esc(p.part_description)}</td><td>${esc(p.qty)}</td></tr>`).join("")}
+  </tbody></table></td></tr>`;
+}
+let _fetchingParts = false;
+async function fetchMissingParts() {
+  if (_fetchingParts) return;
+  const need = CURRENT_MOLDS.filter(m => m.part_count > 1 && !PARTS_CACHE[m.id]).map(m => m.id);
+  if (!need.length) return;
+  _fetchingParts = true;
+  try {
+    for (let i = 0; i < need.length && EXP_PARTS; i += 100) {
+      const res = await fetch("/api/molds/parts?ids=" + need.slice(i, i + 100).join(","), { headers: authHeaders() });
+      const data = await safeJson(res);
+      if (!res.ok) { toast(data.detail || "하위 품목을 불러오지 못했습니다."); EXP_PARTS = false; break; }
+      Object.keys(data.parts || {}).forEach(k => { PARTS_CACHE[k] = data.parts[k]; });
+    }
+  } finally { _fetchingParts = false; }
+  renderMoldTable();
+}
+function showAllParts() {
+  if (!CURRENT_MOLDS.some(m => m.part_count > 1)) return toast("하위 품목이 있는 금형이 없습니다.");
+  EXP_PARTS = true;
+  renderMoldTable();
+}
+function hideAllParts() { EXP_PARTS = false; renderMoldTable(); }
+
 function renderMoldTable() {
   const tbody = document.getElementById("moldTableBody");
   const info = document.getElementById("listInfo");
@@ -844,7 +905,8 @@ function renderMoldTable() {
     refreshSelection();
     return;
   }
-  tbody.innerHTML = CURRENT_MOLDS.map(moldRowHtml).join("");
+  tbody.innerHTML = CURRENT_MOLDS.map(m => moldRowHtml(m) + subRowHtml(m)).join("");
+  if (EXP_PARTS) fetchMissingParts();
   info.textContent = `총 ${LIST.total}건 중 ${CURRENT_MOLDS.length}건 표시`;
   if (CURRENT_MOLDS.length < LIST.total) {
     more.classList.remove("hidden");
@@ -1014,7 +1076,10 @@ async function openPhotos(id) {
     PHOTO_STATE.mold = dd.mold;
     return `<div class="row between" style="margin:4px 0 8px;">
         <span id="photoCount" class="muted"></span>
-        <button class="mini" id="btnPhotoSort" onclick="togglePhotoSort()" style="flex:0 0 auto;"></button>
+        <span style="display:flex; gap:6px; flex:0 0 auto;">
+          <button class="mini" onclick="openFull()">🔍 전체보기</button>
+          <button class="mini" id="btnPhotoSort" onclick="togglePhotoSort()"></button>
+        </span>
       </div>
       <div id="photoView" class="photoview hidden"></div>
       <div id="photoGrid" class="thumbs"></div>
@@ -1056,7 +1121,7 @@ function showPhoto(pid) {
   if (!p || !v) return;
   PHOTO_STATE.sel = pid;
   v.classList.remove("hidden");
-  v.innerHTML = `<img src="${esc(p.public_url)}" alt="">
+  v.innerHTML = `<img src="${esc(p.public_url)}" alt="" onclick="openFull(${p.id})" style="cursor:zoom-in;">
     <div class="small" style="margin:6px 0;">촬영 ${esc(fmtDt(p.taken_at))} · ${esc(p.uploaded_by)} · ${p.file_size_kb}KB</div>
     <div class="row" style="gap:6px;">
       <button class="mini" onclick="downloadPhoto(${p.id})">⬇ 다운로드</button>
@@ -1064,6 +1129,60 @@ function showPhoto(pid) {
       <button class="mini" onclick="hidePhoto()">미리보기 닫기</button></div>`;
   renderPhotoGrid();
 }
+
+// ---------- 사진 전체보기 (좌우로 넘기기) ----------
+const FULL = { id: null };
+function openFull(pid) {
+  const arr = sortedPhotos();
+  if (!arr.length) return toast("등록된 사진이 없습니다.");
+  FULL.id = (pid && arr.some(x => x.id === pid)) ? pid : (PHOTO_STATE.sel && arr.some(x => x.id === PHOTO_STATE.sel) ? PHOTO_STATE.sel : arr[0].id);
+  document.getElementById("photoFull").classList.remove("hidden");
+  if (!LAYERS.includes("pfull")) pushLayer("pfull");
+  renderFull();
+}
+function renderFull() {
+  const arr = sortedPhotos();
+  if (!arr.length) return closeFull();
+  let i = arr.findIndex(x => x.id === FULL.id);
+  if (i < 0) { i = 0; FULL.id = arr[0].id; }
+  const p = arr[i];
+  document.getElementById("pfImg").src = p.public_url;
+  document.getElementById("pfCount").textContent = `${i + 1} / ${arr.length}`;
+  document.getElementById("pfInfo").textContent = `촬영 ${fmtDt(p.taken_at)} · ${p.uploaded_by || ""}`;
+  [arr[i - 1], arr[i + 1]].forEach(n => { if (n) new Image().src = n.public_url; });   // 앞뒤 사진 미리 받기
+  PHOTO_STATE.sel = p.id;
+}
+function stepFull(d) {
+  const arr = sortedPhotos();
+  const i = arr.findIndex(x => x.id === FULL.id);
+  const n = i + d;
+  if (n < 0 || n >= arr.length) return toast(d > 0 ? "마지막 사진입니다." : "첫 번째 사진입니다.");
+  FULL.id = arr[n].id;
+  renderFull();
+}
+function closeFull(fromPop) {
+  if (!fromPop) dropLayer("pfull");
+  document.getElementById("photoFull").classList.add("hidden");
+  document.getElementById("pfImg").removeAttribute("src");
+  if (document.getElementById("photoGrid")) { renderPhotoGrid(); if (PHOTO_STATE.sel) showPhoto(PHOTO_STATE.sel); }
+}
+(function () {
+  const el = document.getElementById("photoFull");
+  let x0 = null, y0 = null;
+  el.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener("touchend", e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) stepFull(dx < 0 ? 1 : -1);   // 왼쪽으로 밀면 다음
+  }, { passive: true });
+})();
+document.addEventListener("keydown", e => {
+  if (document.getElementById("photoFull").classList.contains("hidden")) return;
+  if (e.key === "ArrowLeft") stepFull(-1);
+  else if (e.key === "ArrowRight") stepFull(1);
+  else if (e.key === "Escape") closeFull();
+});
 
 const DL_COUNT = {};
 async function downloadPhoto(pid) {
@@ -1094,9 +1213,13 @@ async function deletePhoto(pid) {
   const res = await fetch("/api/photos/" + pid, { method: "DELETE", headers: authHeaders() });
   const data = await safeJson(res);
   if (!res.ok) return alert(data.detail || "삭제 실패");
+  const inFull = !document.getElementById("photoFull").classList.contains("hidden");
+  const before = sortedPhotos(), bi = before.findIndex(x => x.id === pid);
+  const next = before[bi + 1] || before[bi - 1];
   PHOTO_STATE.photos = PHOTO_STATE.photos.filter(x => x.id !== pid);
   delete DETAIL_CACHE[PHOTO_STATE.moldId];
   hidePhoto();
+  if (inFull) { if (next) { FULL.id = next.id; renderFull(); } else closeFull(); }
   toast(data.message || "삭제했습니다.");
 }
 
@@ -1428,7 +1551,7 @@ function closeModal(fromPop) {
   document.getElementById("modalBox").innerHTML = "";
 }
 
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && document.getElementById("photoFull").classList.contains("hidden")) closeModal(); });
 
 async function loadAdminData() {
   const [locRes, usrRes] = await Promise.all([
