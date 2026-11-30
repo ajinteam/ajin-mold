@@ -145,6 +145,8 @@
     #modelList input { width: auto; margin: 0; }
     .qrcard { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #fff; }
     .qrcard .sbtns { margin-top: 6px; }
+    .btngrp { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
+    .btngrp .mini { border-color: transparent; }
     tr.subrow > td { background: #f8fafc; padding: 6px 10px 10px 40px; }
     table.sub { width: 100%; border-collapse: collapse; font-size: 13px; }
     table.sub th, table.sub td { border: 1px solid #e2e8f0; padding: 4px 8px; text-align: left; display: table-cell; width: auto; }
@@ -330,7 +332,7 @@
       <div class="card">
         <div class="row between" style="margin-bottom:8px;">
           <strong>스캔한 금형 <span id="qrCount">0</span>건</strong>
-          <button class="mini" onclick="clearQueue()" style="flex:0 0 auto;">전체 비우기</button>
+          <button class="mini" onclick="clearQueue()" style="flex:0 0 auto;">전체 선택 해제</button>
         </div>
         <div id="qrList"></div>
       </div>
@@ -388,11 +390,9 @@
       <div class="card">
         <div class="row between" style="margin-bottom:8px;">
           <span id="listInfo" class="muted small"></span>
-          <span style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="mini" onclick="selectVisible()">화면 전체 선택</button>
-            <button class="mini" onclick="showAllParts()">하위 품목 전체보기</button>
-            <button class="mini" onclick="hideAllParts()">하위 품목 해제</button>
-            <button class="mini" onclick="clearQueue()">전체 비우기</button>
+          <span style="display:flex; gap:14px; flex-wrap:wrap;">
+            <span class="btngrp"><button class="mini" onclick="selectVisible()">화면 전체 선택</button><button class="mini" onclick="clearQueue()">전체 선택 해제</button></span>
+            <span class="btngrp"><button class="mini" onclick="showAllParts()">하위 품목 전체보기</button><button class="mini" onclick="hideAllParts()">하위 품목 해제</button></span>
           </span>
         </div>
         <div class="tblwrap">
@@ -1004,7 +1004,18 @@ async function submitBulkMove() {
   if (QUEUE.length > 300) return alert("한 번에 최대 300건까지 이동할 수 있습니다.");
   const toWarehouse = document.getElementById("bulkTargetLoc").value;
   if (!toWarehouse) return alert("이동할 위치(업체/창고)를 선택하세요.");
+  if (BULK_BUSY) return;
+  if (!confirm(`선택한 금형 ${QUEUE.length}건을 [${toWarehouse}](으)로 이동 저장할까요?`)) return;
+  BULK_BUSY = true;
+  document.querySelectorAll('#scanQueueCard button.primary').forEach(b => b.disabled = true);
+  try { await doBulkMove(toWarehouse); } finally {
+    BULK_BUSY = false;
+    document.querySelectorAll('#scanQueueCard button.primary').forEach(b => b.disabled = false);
+  }
+}
 
+let BULK_BUSY = false;
+async function doBulkMove(toWarehouse) {
   const res = await fetch("/api/molds/bulk-move", {
     method: "POST",
     headers: authHeaders(),
@@ -1376,9 +1387,19 @@ async function uploadPhoto(inputEl) {
 // 메모: 금형 상태를 적어 저장하고, 쌓인 기록을 열람
 let MEMO_ID = null;
 
+let MEMO_EDIT = null, MEMO_D = null;
+function canEditMemo(x) { return CURRENT_USER.role === "master" || (x.actor_initial && x.actor_initial === CURRENT_USER.initial); }
 function memoHtml(d) {
-  const memos = (d.memos || []).map(x => `<li><b>${esc(x.actor_initial)}</b> <span class="muted">${esc(fmtDt(x.created_at))}</span>
-      ${x.core_status ? `<span class="pill">${esc(x.core_status)}</span>` : ""}<div>${esc(x.memo)}</div></li>`).join("");
+  MEMO_D = d;
+  const memos = (d.memos || []).map(x => {
+    if (MEMO_EDIT === x.id) return `<li><b>${esc(x.actor_initial)}</b> <span class="muted">${esc(fmtDt(x.created_at))}</span>
+      <input id="editStatus" type="text" value="${esc(x.core_status)}" style="margin:6px 0;">
+      <textarea id="editText" rows="3">${esc(x.memo)}</textarea>
+      <div class="sbtns" style="margin-top:6px;"><button onclick="saveMemoEdit(${x.id})">💾 저장</button><button onclick="cancelMemoEdit()">취소</button></div></li>`;
+    return `<li><b>${esc(x.actor_initial)}</b> <span class="muted">${esc(fmtDt(x.created_at))}</span>
+      ${x.core_status ? `<span class="pill">${esc(x.core_status)}</span>` : ""}<div>${esc(x.memo)}</div>
+      ${canEditMemo(x) ? `<div class="sbtns" style="margin-top:4px;"><button onclick="startMemoEdit(${x.id})">수정</button><button onclick="deleteMemo(${x.id})" style="color:#b91c1c;">삭제</button></div>` : ""}</li>`;
+  }).join("");
   const moves = (d.history || []).map(h => `<li><b>${esc(h.actor_initial)}</b> <span class="muted">${esc(fmtDt(h.created_at))}</span>
       ${esc(h.from_warehouse || "-")} → ${esc(h.to_warehouse || "-")}${h.memo ? " · " + esc(h.memo) : ""}</li>`).join("");
   return `<div class="fld"><span>금형/코어 상태</span><input id="memoStatus" type="text" value="${esc(d.mold.core_status)}" placeholder="예: 정상, 11차, 수리요청"></div>
@@ -1388,8 +1409,40 @@ function memoHtml(d) {
     <h4 style="margin:12px 0 2px;">이동 이력</h4><ul class="log">${moves || '<li class="muted">이동 이력이 없습니다.</li>'}</ul>`;
 }
 
+function rerenderMemo() { if (MEMO_D) setModalBody(moldHead(MEMO_D.mold) + memoHtml(MEMO_D)); }
+function startMemoEdit(id) { MEMO_EDIT = id; rerenderMemo(); }
+function cancelMemoEdit() { MEMO_EDIT = null; rerenderMemo(); }
+
+async function refreshAfterMemoChange(id) {
+  MEMO_EDIT = null;
+  const d = await getDetail(id, true);
+  const row = CURRENT_MOLDS.find(x => x.id === id);
+  if (row) { Object.assign(row, { core_status: d.mold.core_status, status_memo: d.mold.status_memo }); renderMoldTable(); }
+  if (MEMO_ID === id) setModalBody(moldHead(d.mold) + memoHtml(d)); 
+}
+
+async function saveMemoEdit(mid) {
+  const memo = document.getElementById("editText").value.trim();
+  const status = document.getElementById("editStatus").value.trim();
+  if (!memo && !status) return alert("메모 또는 상태를 입력해 주세요.");
+  const res = await fetch("/api/memos/" + mid, { method: "PUT", headers: authHeaders(), body: JSON.stringify({ memo, core_status: status || null }) });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "수정 실패");
+  toast(data.message);
+  await refreshAfterMemoChange(MEMO_ID);
+}
+
+async function deleteMemo(mid) {
+  if (!confirm("이 메모를 삭제할까요? 삭제하면 복구할 수 없습니다.")) return;
+  const res = await fetch("/api/memos/" + mid, { method: "DELETE", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "삭제 실패");
+  toast(data.message);
+  await refreshAfterMemoChange(MEMO_ID);
+}
+
 function openMemo(id) {
-  MEMO_ID = id;
+  MEMO_ID = id; MEMO_EDIT = null;
   openMoldWindow(id, "메모", true, memoHtml, true);
 }
 
