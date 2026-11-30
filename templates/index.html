@@ -36,6 +36,10 @@
       top: 0;
       z-index: 20;
     }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .tag-tmp { color: #b45309; font-weight: 700; }
+    .tag-fin { color: #15803d; font-weight: 700; }
+    .dest-chg { background: #fef9c3; }
     .badge {
       background: #2563eb;
       color: #fff;
@@ -448,6 +452,24 @@
 
     <!-- 내보내기: 임시저장 폴더 -->
     <div id="tabExport" class="hidden">
+      <div class="card" id="fileBar">
+        <div class="row between">
+          <strong id="fileTitle">저장 안 된 작업</strong>
+          <span class="muted small" id="fileMeta" style="flex:0 0 auto;"></span>
+        </div>
+        <div class="btnrow" style="margin-top:8px;">
+          <button id="btnSaveTemp" onclick="saveTemp()">💾 임시저장 (파일 이름 입력)</button>
+          <button id="btnSaveFinal" class="primary" onclick="saveFinal()">✅ 최종저장 (금형 이동 실행)</button>
+          <button onclick="toggleFiles()">📂 저장된 파일 불러오기</button>
+          <button onclick="newWork()">🆕 새로 시작</button>
+        </div>
+        <div id="filesPanel" class="hidden" style="margin-top:10px;">
+          <div class="tblwrap"><table class="mt">
+            <thead><tr><th>파일 이름</th><th>건수</th><th>수정자 / 일시</th><th>불러오기</th><th>삭제</th></tr></thead>
+            <tbody id="filesBody"></tbody>
+          </table></div>
+        </div>
+      </div>
       <div class="card">
         <div class="row between">
           <strong>임시저장 폴더 (<span id="basketCount">0</span>건)</strong>
@@ -464,7 +486,7 @@
       <div class="card">
         <div class="tblwrap">
           <table class="mt">
-            <thead><tr><th>No</th><th>모델명</th><th>모델명2</th><th>AJIN No</th><th>MOLD No</th><th>부품 설명 명세</th><th>현재 보관 위치</th><th>저장 해제</th></tr></thead>
+            <thead><tr><th>No</th><th>모델명</th><th>모델명2</th><th>AJIN No</th><th>MOLD No</th><th>부품 설명 명세</th><th>현재 보관 위치 (수정 → 이동처)</th><th>저장 해제</th></tr></thead>
             <tbody id="basketBody"></tbody>
           </table>
         </div>
@@ -779,14 +801,16 @@ function switchTab(tab, fromPop) {
   });
   document.querySelectorAll("#headerControls button[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   if (tab === "pc") loadModels();
-  if (tab === "export") { renderBasket(); refreshBasket(); }
+  if (tab === "export") { renderBasket(); refreshBasket(); refreshFiles(); }
   if (tab === "qr" && !fromPop) openScanner();
 }
 
+let LOC_NAMES = [];
 async function loadLocations() {
   const res = await fetch("/api/locations", { headers: { "Authorization": "Bearer " + TOKEN } });
   const data = await safeJson(res);
   const locs = data.locations || [];
+  LOC_NAMES = locs.map(l => l.name);
 
   const filterSel = document.getElementById("filterLoc");
   const bulkSel = document.getElementById("bulkTargetLoc");
@@ -1582,19 +1606,23 @@ function natKey(v) { return String(v == null ? "" : v).split(/(\d+)/).map(t => /
 function sortBasket() {
   BASKET.sort((a, b) => natKey(a.model_name).localeCompare(natKey(b.model_name)) || (a.sort_order || 0) - (b.sort_order || 0) || natKey(a.ajin_no).localeCompare(natKey(b.ajin_no)));
 }
+let CUR_FILE = null;           // 불러오거나 저장한 파일 {id, name, status}  (status: 임시 | 최종)
+const isFinal = () => !!(CUR_FILE && CUR_FILE.status === "최종");
 function loadBasket() {
   try { BASKET = JSON.parse(localStorage.getItem(basketKey()) || "[]") || []; } catch (e) { BASKET = []; }
+  try { CUR_FILE = JSON.parse(localStorage.getItem(basketKey() + "_file") || "null"); } catch (e) { CUR_FILE = null; }
   sortBasket(); updateBasketBadge();
 }
-function saveBasket() { try { localStorage.setItem(basketKey(), JSON.stringify(BASKET)); } catch (e) {} updateBasketBadge(); }
+function saveBasket() { try { localStorage.setItem(basketKey(), JSON.stringify(BASKET)); localStorage.setItem(basketKey() + "_file", JSON.stringify(CUR_FILE)); } catch (e) {} updateBasketBadge(); }
 function updateBasketBadge() {
   const b = document.getElementById("basketBadge");
   if (!b) return;
   b.textContent = BASKET.length; b.classList.toggle("hidden", !BASKET.length);
 }
-const BASKET_FIELDS = ["id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "sort_order"];
+const BASKET_FIELDS = ["id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "sort_order", "dest"];
 
 function exportToBasket() {
+  if (isFinal()) return alert("최종 저장된 파일을 보고 있습니다. [새로 시작]을 누른 뒤 금형을 담아 주세요.");
   if (!QUEUE.length) return alert("내보낼 금형을 먼저 선택하세요. (표의 ID를 누르면 선택됩니다)");
   const have = new Set(BASKET.map(x => x.id));
   const fresh = QUEUE.filter(m => !have.has(m.id));
@@ -1605,22 +1633,135 @@ function exportToBasket() {
   clearQueue(true);
 }
 
+function destSelect(m) {
+  const val = m.dest || m.current_warehouse || "";
+  const names = LOC_NAMES.includes(val) || !val ? LOC_NAMES : [val, ...LOC_NAMES];
+  return `<select onchange="setDest(${m.id}, this.value)" ${isFinal() ? "disabled" : ""} style="min-width:120px;">
+      ${names.map(n => `<option value="${esc(n)}" ${n === val ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+    ${m.dest && m.dest !== m.current_warehouse ? `<div class="small muted">현재: ${esc(m.current_warehouse || "-")} → <b>${esc(m.dest)}</b></div>` : ""}`;
+}
+function setDest(id, v) {
+  const m = BASKET.find(x => x.id === id);
+  if (!m || isFinal()) return;
+  m.dest = v === m.current_warehouse ? "" : v;
+  saveBasket(); renderBasket();
+}
+
+function renderFileBar() {
+  const t = document.getElementById("fileTitle");
+  if (!t) return;
+  t.innerHTML = CUR_FILE ? `📄 ${esc(CUR_FILE.name)} <span class="${isFinal() ? "tag-fin" : "tag-tmp"}">(${esc(CUR_FILE.status)})</span>` : "저장 안 된 작업";
+  document.getElementById("fileMeta").textContent = isFinal() ? "최종 저장됨 · 수정 불가 (출력만 가능)" : CUR_FILE ? "수정 후 [임시저장]으로 같은 파일에 저장" : "";
+  document.getElementById("btnSaveTemp").disabled = isFinal();
+  document.getElementById("btnSaveFinal").disabled = isFinal();
+}
+
 function renderBasket() {
   const body = document.getElementById("basketBody");
   if (!body) return;
   document.getElementById("basketCount").textContent = BASKET.length;
-  body.innerHTML = BASKET.length ? BASKET.map((m, i) => `<tr>
+  renderFileBar();
+  const ro = isFinal();
+  body.innerHTML = BASKET.length ? BASKET.map((m, i) => `<tr class="${m.dest && m.dest !== m.current_warehouse ? "dest-chg" : ""}">
       <td data-label="No">${i + 1}</td><td data-label="모델명">${esc(m.model_name)}</td><td data-label="모델명2">${esc(m.model_name2)}</td>
       <td data-label="AJIN No">${esc(fmtAjin(m.ajin_no))}</td><td data-label="MOLD No">${esc(m.mold_no)}</td>
-      <td data-label="부품 설명">${esc(m.part_description)}</td><td data-label="보관위치">${esc(m.current_warehouse)}</td>
-      <td><button class="mini" onclick="removeFromBasket(${m.id})">저장 해제</button></td></tr>`).join("")
+      <td data-label="부품 설명">${esc(m.part_description)}</td><td data-label="보관위치 (이동처)">${destSelect(m)}</td>
+      <td><button class="mini" onclick="removeFromBasket(${m.id})" ${ro ? "disabled" : ""}>저장 해제</button></td></tr>`).join("")
     : '<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">임시저장된 금형이 없습니다. 금형조회에서 선택 후 [PDF 내보내기]를 눌러 담으세요.</td></tr>';
 }
-function removeFromBasket(id) { BASKET = BASKET.filter(x => x.id !== id); saveBasket(); renderBasket(); }
+function removeFromBasket(id) { if (isFinal()) return; BASKET = BASKET.filter(x => x.id !== id); saveBasket(); renderBasket(); }
 function clearBasket() {
-  if (!BASKET.length) return;
+  if (!BASKET.length || isFinal()) return;
   if (!confirm(`임시저장된 ${BASKET.length}건을 모두 저장 해제할까요?`)) return;
   BASKET = []; saveBasket(); renderBasket();
+}
+
+
+// ---------- 저장 파일 (Supabase): 임시 → 편집 → 최종(금형 이동) ----------
+let FILES = [];
+const fileTag = st => `<span class="${st === "최종" ? "tag-fin" : "tag-tmp"}">(${esc(st)})</span>`;
+const basketPayload = () => BASKET.map(x => ({ id: x.id, dest: x.dest || "" }));
+
+async function refreshFiles() {
+  const body = document.getElementById("filesBody");
+  if (!body) return;
+  const res = await fetch("/api/export/files", { headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) { body.innerHTML = `<tr><td colspan="5" class="muted">${esc(data.detail || "목록을 불러오지 못했습니다.")}</td></tr>`; return; }
+  FILES = data.files || [];
+  body.innerHTML = FILES.length ? FILES.map(f => `<tr>
+      <td data-label="파일 이름">${esc(f.name)} ${fileTag(f.status)}</td><td data-label="건수">${f.item_count}건</td>
+      <td data-label="수정">${esc(f.updated_by)} <span class="muted small">${esc(fmtDt(f.updated_at))}</span></td>
+      <td><button class="mini" onclick="loadFile(${f.id})">불러오기</button></td>
+      <td><button class="mini danger" onclick="deleteFile(${f.id})">삭제</button></td></tr>`).join("")
+    : '<tr><td colspan="5" class="muted" style="text-align:center;">저장된 파일이 없습니다.</td></tr>';
+}
+function toggleFiles() {
+  const p = document.getElementById("filesPanel");
+  p.classList.toggle("hidden");
+  if (!p.classList.contains("hidden")) refreshFiles();
+}
+
+async function saveTemp() {
+  if (isFinal()) return alert("최종 저장된 파일은 수정할 수 없습니다.");
+  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  const name = (prompt("저장할 파일 이름을 입력하세요", CUR_FILE ? CUR_FILE.name : "") || "").trim();
+  if (!name) return false;
+  const res = await fetch("/api/export/files/save", { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: CUR_FILE ? CUR_FILE.id : null, name, items: basketPayload() }) });
+  const data = await safeJson(res);
+  if (!res.ok) { alert(data.detail || "저장 실패"); return false; }
+  CUR_FILE = { id: data.id, name: data.name, status: "임시" };
+  saveBasket(); renderBasket(); refreshFiles();
+  toast(data.message);
+  return true;
+}
+
+async function saveFinal() {
+  if (isFinal()) return alert("이미 최종 저장된 파일입니다.");
+  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  if (!CUR_FILE && !(await saveTemp())) return;      // 아직 파일로 저장 전이면 먼저 이름을 입력해 임시저장
+  const moves = BASKET.filter(x => x.dest && x.dest !== x.current_warehouse);
+  const msg = `[${CUR_FILE.name}] 파일을 (최종)으로 저장합니다.\n\n` +
+    `· 전체 ${BASKET.length}건 중 ${moves.length}건의 금형이 입력한 보관위치로 이동됩니다.\n` +
+    `· 최종 저장 후에는 파일을 수정할 수 없습니다.\n\n진행할까요?`;
+  if (!confirm(msg)) return;
+  const res = await fetch(`/api/export/files/${CUR_FILE.id}/finalize`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: CUR_FILE.id, name: CUR_FILE.name, items: basketPayload() }) });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "최종 저장 실패");
+  CUR_FILE = { id: data.id, name: data.name, status: "최종" };
+  Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
+  await refreshBasket();
+  saveBasket(); renderBasket(); refreshFiles();
+  toast(data.message);
+  if (LIST.loaded) loadMolds(true, true);
+}
+
+async function loadFile(id) {
+  if (BASKET.length && !confirm("현재 작업 목록이 파일 내용으로 바뀝니다. 불러올까요?")) return;
+  const res = await fetch("/api/export/files/" + id, { headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "불러오기 실패");
+  BASKET = (data.items || []).map(m => { const o = {}; BASKET_FIELDS.concat(["qty", "weight"]).forEach(k => o[k] = m[k]); if (o.dest === o.current_warehouse) o.dest = ""; return o; });
+  CUR_FILE = { id: data.file.id, name: data.file.name, status: data.file.status };
+  sortBasket(); saveBasket(); renderBasket();
+  document.getElementById("filesPanel").classList.add("hidden");
+  toast(`[${CUR_FILE.name}] (${CUR_FILE.status}) 불러옴 · ${BASKET.length}건` + (isFinal() ? " · 최종 파일은 출력만 가능합니다." : ""));
+}
+
+async function deleteFile(id) {
+  const f = FILES.find(x => x.id === id);
+  if (!confirm(`[${f ? f.name : id}] 파일을 삭제할까요?` + (f && f.status === "최종" ? "\n(이미 이동된 금형은 그대로 유지됩니다)" : "") + "\n삭제하면 복구할 수 없습니다.")) return;
+  const res = await fetch("/api/export/files/" + id, { method: "DELETE", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "삭제 실패");
+  if (CUR_FILE && CUR_FILE.id === id) { CUR_FILE = null; saveBasket(); renderBasket(); }
+  toast(data.message);
+  refreshFiles();
+}
+
+function newWork() {
+  if (BASKET.length && !confirm("현재 작업 목록을 비우고 새로 시작할까요? (저장된 파일은 그대로 유지됩니다)")) return;
+  BASKET = []; CUR_FILE = null; saveBasket(); renderBasket();
 }
 
 // 서버에서 최신 정보(현재 보관위치, 부품 수량, 무게) 확인. 삭제된 금형은 폴더에서 자동 제외
@@ -1633,7 +1774,7 @@ async function refreshBasket() {
     if (!res.ok) return;
     const map = {}; (data.items || []).forEach(x => map[x.id] = x);
     BASKET_DATA = map;
-    BASKET = BASKET.filter(x => map[x.id]).map(x => ({ ...x, ...map[x.id] }));
+    BASKET = BASKET.filter(x => map[x.id]).map(x => { const y = { ...x, ...map[x.id] }; if (y.dest === y.current_warehouse) y.dest = ""; return y; });
     sortBasket(); saveBasket(); renderBasket();
   } catch (e) {}
 }
@@ -1644,7 +1785,7 @@ async function printLabels() {
   await refreshBasket();
   if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
   const groups = {};
-  BASKET.forEach(m => { const v = (m.current_warehouse || "").trim() || "(보관위치 미지정)"; (groups[v] = groups[v] || []).push(m); });
+  BASKET.forEach(m => { const v = (m.dest || m.current_warehouse || "").trim() || "(보관위치 미지정)"; (groups[v] = groups[v] || []).push(m); });
   const PER_PAGE = 10;
   let html = "";
   Object.keys(groups).sort((a, b) => a.localeCompare(b, "ko")).forEach(v => {
@@ -1681,7 +1822,7 @@ function closePreview(fromPop) {
 // 금형출고: 입출고 요청서 / 승인서 / 보고서 엑셀 (시트별 별도 페이지)
 async function downloadOutbound() {
   if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
-  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id), hide_weight: !document.getElementById("optWeight").checked }) });
+  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id), hide_weight: !document.getElementById("optWeight").checked, dests: Object.fromEntries(BASKET.filter(x => x.dest).map(x => [String(x.id), x.dest])) }) });
   if (!res.ok) { const d = await safeJson(res); return alert(d.detail || "엑셀 생성 실패"); }
   const blob = await res.blob();
   const t = new Date(), pad = n => String(n).padStart(2, "0");

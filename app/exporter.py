@@ -136,7 +136,7 @@ def build_outbound_workbook(items: List[Dict[str, Any]], hide_weight: bool = Fal
             "I": "搬出",
             "J": "",
             "K": "",                                   # 금형 사용처: 직접 입력
-            "L": m.get("current_warehouse") or "",
+            "L": m.get("dest") or m.get("current_warehouse") or "",
             "M": weight_of(m.get("details")),
         }
         for col, v in vals.items():
@@ -154,7 +154,7 @@ def build_outbound_workbook(items: List[Dict[str, Any]], hide_weight: bool = Fal
     # 업체별 합계
     by_vendor: Dict[str, int] = {}
     for m in items:
-        v = m.get("current_warehouse") or "(미지정)"
+        v = m.get("dest") or m.get("current_warehouse") or "(미지정)"
         by_vendor[v] = by_vendor.get(v, 0) + 1
     sum_top = r
     _cell(ws, f"G{r}", "업체", size=10, bold=True, align="center", border=True, fill=GRAY)

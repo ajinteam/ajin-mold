@@ -203,6 +203,18 @@ class BulkMoveRequest(BaseModel):
 class ExportRequest(BaseModel):
     ids: List[int]
     hide_weight: bool = False
+    dests: Dict[str, str] = {}          # {"금형id": "이동처"} — 임시보관 목록에서 수정한 보관위치
+
+
+class ExportItemIn(BaseModel):
+    id: int
+    dest: str = ""
+
+
+class ExportFileIn(BaseModel):
+    id: Optional[int] = None
+    name: str
+    items: List[ExportItemIn]
 
 
 class MemoUpdateRequest(BaseModel):
@@ -835,6 +847,13 @@ def _export_items(ids: List[int], user: Dict[str, Any]) -> List[Dict[str, Any]]:
     return sort_items(molds)
 
 
+def _apply_dests(items: List[Dict[str, Any]], dests: Dict[str, str]) -> List[Dict[str, Any]]:
+    for m in items:
+        d = (dests.get(str(m["id"])) or "").strip()
+        m["dest"] = d
+    return items
+
+
 @app.post("/api/export/data")
 def export_data(payload: ExportRequest, user: Dict[str, Any] = Depends(get_current_user)):
     """금형 라벨/출고 문서용 데이터 (무게, 부품 수량 포함)"""
@@ -845,13 +864,146 @@ def export_data(payload: ExportRequest, user: Dict[str, Any] = Depends(get_curre
 @app.post("/api/export/outbound-xlsx")
 def export_outbound_xlsx(payload: ExportRequest, user: Dict[str, Any] = Depends(get_current_user)):
     """금형 출고: 요청서 / 승인서 / 보고서 (시트별 별도 페이지) 엑셀"""
-    items = _export_items(payload.ids, user)
+    items = _apply_dests(_export_items(payload.ids, user), payload.dests)
     data = build_outbound_workbook(items, hide_weight=payload.hide_weight)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Cache-Control": "no-store"},
     )
+
+
+# ------------------ 내보내기 파일 (임시 / 최종) ------------------
+
+def _files_table():
+    return supabase.table("export_files")
+
+
+def _files_guard(user: Dict[str, Any]) -> None:
+    if user.get("role") == "vendor":
+        raise HTTPException(status_code=403, detail="업체 계정은 내보내기 기능을 사용할 수 없습니다.")
+
+
+def _file_or_404(file_id: int) -> Dict[str, Any]:
+    try:
+        rows = _files_table().select("*").eq("id", file_id).execute().data or []
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
+    if not rows:
+        raise HTTPException(status_code=404, detail="파일을 찾을 수 없습니다.")
+    return rows[0]
+
+
+def _clean_items(items: List[ExportItemIn]) -> List[Dict[str, Any]]:
+    seen, out = set(), []
+    for it in items:
+        if it.id in seen:
+            continue
+        seen.add(it.id)
+        out.append({"id": it.id, "dest": (it.dest or "").strip()})
+    if not out:
+        raise HTTPException(status_code=400, detail="저장할 금형이 없습니다.")
+    if len(out) > 300:
+        raise HTTPException(status_code=400, detail="파일 하나에는 최대 300개까지 저장할 수 있습니다.")
+    return out
+
+
+@app.get("/api/export/files")
+def list_export_files(user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    try:
+        rows = (
+            _files_table().select("id, name, status, item_count, created_by, updated_by, updated_at, finalized_by, finalized_at")
+            .order("updated_at", desc=True).limit(200).execute().data or []
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
+    return {"files": rows}
+
+
+@app.get("/api/export/files/{file_id}")
+def get_export_file(file_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    f = _file_or_404(file_id)
+    stored = f.get("items") or []
+    dests = {str(i["id"]): i.get("dest") or "" for i in stored}
+    try:
+        items = _apply_dests(_export_items([i["id"] for i in stored], user), dests) if stored else []
+    except HTTPException:
+        items = []                                   # 모든 금형이 삭제된 경우
+    keep = {k: f.get(k) for k in ("id", "name", "status", "item_count", "created_by", "updated_at", "finalized_by", "finalized_at")}
+    return {"file": keep, "items": [{k: m.get(k) for k in ("id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "qty", "weight", "sort_order", "dest")} for m in items]}
+
+
+@app.post("/api/export/files/save")
+def save_export_file(payload: ExportFileIn, user: Dict[str, Any] = Depends(get_current_user)):
+    """임시저장: 새 파일을 만들거나, 불러온 임시 파일을 같은 이름/다른 이름으로 덮어씀"""
+    _files_guard(user)
+    name = payload.name.strip()
+    if not name or len(name) > 80:
+        raise HTTPException(status_code=400, detail="파일 이름을 1~80자로 입력해 주세요.")
+    items = _clean_items(payload.items)
+    actor, ts = user["initial"], now_iso()
+    body = {"name": name, "items": items, "item_count": len(items), "updated_by": actor, "updated_at": ts}
+    try:
+        same = _files_table().select("id, status").eq("name", name).execute().data or []
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
+    if payload.id:
+        cur = _file_or_404(payload.id)
+        if cur["status"] == "최종":
+            raise HTTPException(status_code=400, detail="최종 저장된 파일은 수정할 수 없습니다.")
+        if any(r["id"] != payload.id for r in same):
+            raise HTTPException(status_code=409, detail="같은 이름의 파일이 이미 있습니다. 다른 이름을 입력해 주세요.")
+        _files_table().update(body).eq("id", payload.id).execute()
+        fid = payload.id
+    else:
+        if same:
+            raise HTTPException(status_code=409, detail="같은 이름의 파일이 이미 있습니다. 다른 이름을 입력하거나 [불러오기]로 열어 저장해 주세요.")
+        body.update({"status": "임시", "created_by": actor, "created_at": ts})
+        rows = _files_table().insert(body).execute().data or []
+        fid = rows[0]["id"]
+    return {"message": f"[{name}] (임시) 저장 완료 · {len(items)}건", "id": fid, "name": name, "status": "임시"}
+
+
+@app.post("/api/export/files/{file_id}/finalize")
+def finalize_export_file(file_id: int, payload: ExportFileIn, user: Dict[str, Any] = Depends(get_current_user)):
+    """최종저장: 같은 파일 이름으로 (최종) 상태 저장 + 이동처(수정한 보관위치)로 금형 이동"""
+    _files_guard(user)
+    cur = _file_or_404(file_id)
+    if cur["status"] == "최종":
+        raise HTTPException(status_code=400, detail="이미 최종 저장된 파일입니다.")
+    items = _clean_items(payload.items)
+    name = cur["name"]                                   # 파일 이름은 그대로 유지
+    mold_rows = supabase.table("molds").select("id, current_warehouse").in_("id", [i["id"] for i in items]).execute().data or []
+    cur_wh = {m["id"]: (m.get("current_warehouse") or "") for m in mold_rows}
+    groups: Dict[str, List[int]] = {}
+    for it in items:
+        if it["id"] in cur_wh and it["dest"] and it["dest"] != cur_wh[it["id"]]:
+            groups.setdefault(it["dest"], []).append(it["id"])
+    # 이동처가 올바른지 먼저 모두 검사 (일부만 이동되는 것 방지)
+    active = {r["name"] for r in (supabase.table("locations").select("name").eq("is_active", True).execute().data or [])}
+    bad = [d for d in groups if d not in active]
+    if bad:
+        raise HTTPException(status_code=400, detail="등록되지 않았거나 비활성인 이동처가 있습니다: " + ", ".join(bad))
+    moved = 0
+    for dest, ids in groups.items():
+        bulk_move_molds(BulkMoveRequest(mold_ids=ids, to_warehouse=dest, core_status=None, memo=f"출고파일 [{name}] 최종저장"), user)
+        moved += len(ids)
+    ts = now_iso()
+    _files_table().update({
+        "status": "최종", "items": items, "item_count": len(items),
+        "updated_by": user["initial"], "updated_at": ts, "finalized_by": user["initial"], "finalized_at": ts,
+    }).eq("id", file_id).execute()
+    return {"message": f"[{name}] (최종) 저장 완료 · 금형 {moved}건 이동", "id": file_id, "name": name, "status": "최종", "moved": moved}
+
+
+@app.delete("/api/export/files/{file_id}")
+def delete_export_file(file_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    f = _file_or_404(file_id)
+    _files_table().delete().eq("id", file_id).execute()
+    return {"message": f"[{f['name']}] 파일을 삭제했습니다. (이미 이동된 금형은 그대로 유지됩니다)"}
 
 
 @app.get("/api/molds/parts")
