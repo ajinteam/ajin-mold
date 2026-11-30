@@ -82,7 +82,7 @@ def _page(ws, landscape=False):
     ws.sheet_view.showGridLines = False
 
 
-def build_outbound_workbook(items: List[Dict[str, Any]]) -> bytes:
+def build_outbound_workbook(items: List[Dict[str, Any]], hide_weight: bool = False) -> bytes:
     items = sort_items(items)
     now = datetime.now(KST)
     d_en = now.strftime("%b %d,%Y")
@@ -92,7 +92,7 @@ def build_outbound_workbook(items: List[Dict[str, Any]]) -> bytes:
 
     # ------------------------------------------------------------ 1. 요청서
     ws = wb.active
-    ws.title = "출고요청서"
+    ws.title = "入庫 出庫 要請書"
     _page(ws)
     widths = {"A": 1.5, "B": 5, "C": 14, "D": 11, "E": 15, "F": 30, "G": 9, "H": 8, "I": 7, "J": 16, "K": 26, "L": 12, "M": 9}
     for k, v in widths.items():
@@ -103,9 +103,9 @@ def build_outbound_workbook(items: List[Dict[str, Any]]) -> bytes:
     _cell(ws, "C3", "金型　入庫・出庫　要請書", size=18, bold=True, underline="single")
     _cell(ws, "J3", "区分", size=10, align="right")
     _cell(ws, "K3", "出庫", size=14, bold=True, align="center", border=True)
-    _cell(ws, "L3", d_en, size=10, align="right")
-    ws.merge_cells("L3:M3")
     _cell(ws, "C5", "TO: TOMYTEC", size=12, bold=True)
+    ws.merge_cells("J5:L5")
+    _cell(ws, "J5", d_en, size=10, align="right")                    # 날짜는 L열 안쪽에 두어 M열(무게)을 숨겨도 보이게
     _cell(ws, "J6", "倉庫", size=10, align="right")
     _cell(ws, "K6", None, size=11, bold=True, align="left", border=True)      # 요청 번호는 직접 입력
 
@@ -144,8 +144,8 @@ def build_outbound_workbook(items: List[Dict[str, Any]]) -> bytes:
         r += 1
     end = r - 1
     # 합계
-    _cell(ws, f"L{r}", "합계", size=10, bold=True, align="center", border=True, fill=GRAY)
     c = _cell(ws, f"M{r}", f"=SUM(M{start}:M{end})" if end >= start else 0, size=10, bold=True, align="center", border=True, fill=GRAY)
+    c.number_format = '"합계 "#,##0.##'
     r += 2
 
     _cell(ws, f"C{r}", "※金型数が多い時は、行を追加してご使用下さい。", size=9)
@@ -185,33 +185,42 @@ def build_outbound_workbook(items: List[Dict[str, Any]]) -> bytes:
     _cell(ws, f"K{sr+5}", "CHO MOO YEUN", size=10)
     ws.print_title_rows = "7:7"
 
-    # ------------------------------------------------------------ 2. 승인서
-    ws2 = wb.create_sheet("출고승인서")
-    _page(ws2)
-    for k, v in {"A": 3, "B": 5, "C": 14, "D": 12, "E": 16, "F": 22, "G": 12, "H": 12, "I": 12, "J": 12, "K": 22}.items():
-        ws2.column_dimensions[k].width = v
-    ws2.row_dimensions[4].height = 36
-    _cell(ws2, "C4", "金型入出庫承認書", size=24, bold=True)
-    _cell(ws2, "C7", "TO: AJIN PRECISION MFG.", size=14, bold=True, underline="single")
-    _cell(ws2, "D11", "上記金型の移送を承認いたします。", size=13)
-    _cell(ws2, "D14", "移送に関する日時等は、別途　Orient Shipping　担当者とご相談下さい。", size=12)
-    _cell(ws2, "K20", f"Date: {now.year}/     /", size=12)
-    _cell(ws2, "K22", "TOMYTEC", size=14, bold=True)
-    _cell(ws2, "K25", "Masanori Yamazaki", size=12)
+    if hide_weight:
+        ws.column_dimensions["M"].hidden = True            # 무게 열 숨김 (엑셀에서 열 숨김 취소로 다시 표시 가능)
 
-    # ------------------------------------------------------------ 3. 보고서
-    ws3 = wb.create_sheet("출고보고서")
-    _page(ws3)
-    for k, v in {"A": 3, "B": 5, "C": 14, "D": 12, "E": 16, "F": 22, "G": 12, "H": 12, "I": 12, "J": 12, "K": 22}.items():
-        ws3.column_dimensions[k].width = v
-    ws3.row_dimensions[4].height = 36
-    _cell(ws3, "C4", "金型入出庫報告書", size=24, bold=True)
-    _cell(ws3, "C7", "TO: TOMYTEC", size=14, bold=True, underline="single")
-    _cell(ws3, "D11", "上記金型の移送を　　　年　月　日　完了いたしました。", size=13)
-    _cell(ws3, "K16", "Date: ", size=12)
-    _cell(ws3, "K18", "AJIN Precision MFG.", size=14, bold=True)
-    _cell(ws3, "K21", "조 무 연", size=12)
-    _cell(ws3, "K22", "CHO MOO YEUN", size=11)
+    def _doc_sheet(title, heading, to, body_lines, date_txt, org, name_kr=None, name_en=None, to_rows=None):
+        w = wb.create_sheet(title)
+        _page(w)
+        for k, v in {"A": 3, "B": 5, "C": 14, "D": 12, "E": 16, "F": 22, "G": 12, "H": 12, "I": 12, "J": 12, "K": 22}.items():
+            w.column_dimensions[k].width = v
+        w.row_dimensions[4].height = 36
+        _cell(w, "C4", heading, size=24 if len(heading) < 12 else 20, bold=True)
+        _cell(w, "C7", to, size=14, bold=True, underline="single")
+        row = 11
+        for ln, sz in body_lines:
+            _cell(w, f"D{row}", ln, size=sz)
+            row += 3
+        row += 2
+        _cell(w, f"K{row}", date_txt, size=12)
+        _cell(w, f"K{row + 2}", org, size=14, bold=True)
+        if name_kr:
+            _cell(w, f"K{row + 5}", name_kr, size=12)
+        if name_en:
+            _cell(w, f"K{row + 6 if name_kr else row + 5}", name_en, size=11)
+        return w
+
+    # 2. 入出庫承認書
+    _doc_sheet("入出庫承認書", "金型入出庫承認書", "TO: AJIN PRECISION MFG.",
+               [("上記金型の移送を承認いたします。", 13), ("移送に関する日時等は、別途　Orient Shipping　担当者とご相談下さい。", 12)],
+               f"Date: {now.year}/     /", "TOMYTEC", None, "Masanori Yamazaki")
+    # 3. 入出庫報告書
+    _doc_sheet("入出庫報告書", "金型入出庫報告書", "TO: TOMYTEC",
+               [("上記金型の移送を　　　年　月　日　完了いたしました。", 13)],
+               "Date: ", "AJIN Precision MFG.", "조 무 연", "CHO MOO YEUN")
+    # 4. 入出庫報告書 (返却用)
+    _doc_sheet("入出庫報告書(返却用)", "金型入出庫報告書　（返却用）", "TO: TOMYTEC",
+               [("上記金型の返却を　　　　年　　月　　日　完了いたしました。", 13)],
+               "Date: ", "AJIN Precision MFG.", "조 무 연", "CHO MOO YEUN")
 
     buf = io.BytesIO()
     wb.save(buf)

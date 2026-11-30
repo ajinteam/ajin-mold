@@ -202,6 +202,7 @@ class BulkMoveRequest(BaseModel):
 
 class ExportRequest(BaseModel):
     ids: List[int]
+    hide_weight: bool = False
 
 
 class MemoUpdateRequest(BaseModel):
@@ -845,7 +846,7 @@ def export_data(payload: ExportRequest, user: Dict[str, Any] = Depends(get_curre
 def export_outbound_xlsx(payload: ExportRequest, user: Dict[str, Any] = Depends(get_current_user)):
     """금형 출고: 요청서 / 승인서 / 보고서 (시트별 별도 페이지) 엑셀"""
     items = _export_items(payload.ids, user)
-    data = build_outbound_workbook(items)
+    data = build_outbound_workbook(items, hide_weight=payload.hide_weight)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

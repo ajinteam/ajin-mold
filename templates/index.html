@@ -162,7 +162,7 @@
     .lbl { width: 190mm; height: 25mm; display: grid; grid-template-columns: 36mm 40mm 1fr 20mm; border: .3mm solid #000; box-sizing: border-box; overflow: hidden; margin-top: -.3mm; }
     .lbl > div { border-right: .3mm solid #000; display: flex; align-items: center; padding: 0 2mm; font-weight: 700; overflow: hidden; line-height: 1.15; }
     .lbl > div:last-child { border-right: 0; justify-content: center; }
-    .lbl .l1 { background: #92d050; font-size: 16pt; flex-direction: column; align-items: flex-start; justify-content: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .lbl .l1 { font-size: 16pt; flex-direction: column; align-items: flex-start; justify-content: center; }
     .lbl .l2 { font-size: 14pt; }
     .lbl .l3 { font-size: 16pt; }
     .lbl .l4 { font-size: 18pt; }
@@ -457,6 +457,7 @@
         <div class="btnrow">
           <button class="primary" onclick="printLabels()">🏷 금형라벨 (PDF 인쇄/저장)</button>
           <button class="primary" onclick="downloadOutbound()">📤 금형출고 (엑셀)</button>
+          <label class="small" style="display:flex; align-items:center; gap:6px; flex:0 0 auto;"><input type="checkbox" id="optWeight" checked style="width:auto; margin:0;"> 금형 무게 포함</label>
           <button onclick="toast('금형입고는 추후 추가될 예정입니다.')">📥 금형입고 (준비중)</button>
         </div>
       </div>
@@ -1680,7 +1681,7 @@ function closePreview(fromPop) {
 // 금형출고: 입출고 요청서 / 승인서 / 보고서 엑셀 (시트별 별도 페이지)
 async function downloadOutbound() {
   if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
-  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id) }) });
+  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id), hide_weight: !document.getElementById("optWeight").checked }) });
   if (!res.ok) { const d = await safeJson(res); return alert(d.detail || "엑셀 생성 실패"); }
   const blob = await res.blob();
   const t = new Date(), pad = n => String(n).padStart(2, "0");
