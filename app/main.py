@@ -514,6 +514,38 @@ MOLD_LIST_COLS = (
 )
 
 
+# 구분별 최종 변경자 (이동/사진/메모). DB에 v3 컬럼이 아직 없으면 기존 방식으로 동작
+V3_COLS = "moved_by, moved_at, photo_by, photo_at, memo_by, memo_at"
+_V3: Dict[str, Any] = {"ok": False, "t": 0.0}
+
+
+def _v3() -> bool:
+    if _V3["ok"]:
+        return True
+    if time.time() - _V3["t"] < 30:
+        return False
+    _V3["t"] = time.time()
+    try:
+        supabase.table("molds").select(V3_COLS).limit(1).execute()
+        _V3["ok"] = True
+    except Exception:
+        _V3["ok"] = False
+    return _V3["ok"]
+
+
+def _list_cols() -> str:
+    return MOLD_LIST_COLS + (", " + V3_COLS if _v3() else "")
+
+
+def _touch_molds(mold_ids: List[int], kind: str, actor: str, ts: str, extra: Optional[Dict[str, Any]] = None) -> None:
+    """kind: moved / photo / memo — 구분별 최종 변경자 + 전체 최종 변경자 기록"""
+    upd: Dict[str, Any] = dict(extra or {})
+    upd["updated_by"], upd["updated_at"] = actor, ts
+    if _v3():
+        upd[f"{kind}_by"], upd[f"{kind}_at"] = actor, ts
+    supabase.table("molds").update(upd).in_("id", list(mold_ids)).execute()
+
+
 def _get_mold_or_404(mold_id: int, user: Dict[str, Any], cols: str = "*") -> Dict[str, Any]:
     rows = supabase.table("molds").select(cols).eq("id", mold_id).execute().data or []
     if not rows:
@@ -737,7 +769,7 @@ def search_molds(
     offset: int = Query(default=0, ge=0),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    query = supabase.table("molds").select(MOLD_LIST_COLS, count="exact")
+    query = supabase.table("molds").select(_list_cols(), count="exact")
 
     # 외부업체 계정은 자사 보관위치 금형만 열람
     if user.get("role") == "vendor":
@@ -839,6 +871,10 @@ def delete_photo(photo_id: int, user: Dict[str, Any] = Depends(get_current_user)
     except Exception:
         pass
     supabase.table("mold_photos").delete().eq("id", photo_id).execute()
+    try:
+        _touch_molds([ph["mold_id"]], "photo", user.get("initial") or "", now_iso())
+    except Exception:
+        pass
     return {"message": "사진을 삭제했습니다."}
 
 
@@ -871,11 +907,11 @@ def bulk_move_molds(payload: BulkMoveRequest, user: Dict[str, Any] = Depends(get
     status = (payload.core_status or "").strip()
     memo = payload.memo.strip()
 
-    upd: Dict[str, Any] = {"current_warehouse": to_wh, "updated_by": actor, "updated_at": ts}
+    upd: Dict[str, Any] = {"current_warehouse": to_wh}
     if status:
         upd["core_status"] = status
     found_ids = [m["id"] for m in molds]
-    supabase.table("molds").update(upd).in_("id", found_ids).execute()
+    _touch_molds(found_ids, "moved", actor, ts, upd)
 
     # 같은 이동 요청이 짧은 시간에 두 번 들어오면(더블클릭/느린 네트워크 재시도) 이력은 한 번만 남김
     cutoff = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
@@ -909,8 +945,8 @@ def save_mold_memo(mold_id: int, payload: MemoUpdateRequest, user: Dict[str, Any
     mold = _get_mold_or_404(mold_id, user, "id, current_warehouse, core_status")
     memo = payload.memo.strip()
     status = (payload.core_status or "").strip()
-    if not memo and not status:
-        raise HTTPException(status_code=400, detail="메모 또는 상태를 입력해 주세요.")
+    if not memo:
+        raise HTTPException(status_code=400, detail="메모 내용을 입력해 주세요.")
 
     actor = user["initial"]
     ts = now_iso()
@@ -919,10 +955,7 @@ def save_mold_memo(mold_id: int, payload: MemoUpdateRequest, user: Dict[str, Any
     supabase.table("mold_memos").insert(
         {"mold_id": mold_id, "memo": memo, "core_status": new_status, "actor_initial": actor, "created_at": ts}
     ).execute()
-    upd: Dict[str, Any] = {"core_status": new_status, "updated_by": actor, "updated_at": ts}
-    if memo:
-        upd["status_memo"] = memo
-    supabase.table("molds").update(upd).eq("id", mold_id).execute()
+    _touch_molds([mold_id], "memo", actor, ts, {"core_status": new_status, "status_memo": memo})
     return {"message": f"메모 저장 완료 ({actor})", "updated_by": actor, "updated_at": ts}
 
 
@@ -937,24 +970,26 @@ def _memo_for_edit(memo_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
     return row
 
 
-def _sync_status_memo(mold_id: int) -> None:
+def _sync_status_memo(mold_id: int, actor: str = "") -> None:
     """금형 목록에 표시되는 최신 메모(status_memo)를 남아 있는 메모 기준으로 맞춤"""
     last = (
         supabase.table("mold_memos").select("memo").eq("mold_id", mold_id).neq("memo", "")
         .order("created_at", desc=True).limit(1).execute().data or []
     )
-    supabase.table("molds").update({"status_memo": last[0]["memo"] if last else ""}).eq("id", mold_id).execute()
+    _touch_molds([mold_id], "memo", actor or "", now_iso(), {"status_memo": last[0]["memo"] if last else ""})
 
 
 @app.put("/api/memos/{memo_id}")
 def edit_memo(memo_id: int, payload: MemoUpdateRequest, user: Dict[str, Any] = Depends(get_current_user)):
     row = _memo_for_edit(memo_id, user)
     memo = payload.memo.strip()
+    if not memo:
+        raise HTTPException(status_code=400, detail="메모 내용을 입력해 주세요.")
     upd: Dict[str, Any] = {"memo": memo}
     if payload.core_status is not None and payload.core_status.strip():
         upd["core_status"] = payload.core_status.strip()
     supabase.table("mold_memos").update(upd).eq("id", memo_id).execute()
-    _sync_status_memo(row["mold_id"])
+    _sync_status_memo(row["mold_id"], user.get("initial") or "")
     return {"message": "메모를 수정했습니다."}
 
 
@@ -962,7 +997,7 @@ def edit_memo(memo_id: int, payload: MemoUpdateRequest, user: Dict[str, Any] = D
 def delete_memo(memo_id: int, user: Dict[str, Any] = Depends(get_current_user)):
     row = _memo_for_edit(memo_id, user)
     supabase.table("mold_memos").delete().eq("id", memo_id).execute()
-    _sync_status_memo(row["mold_id"])
+    _sync_status_memo(row["mold_id"], user.get("initial") or "")
     return {"message": "메모를 삭제했습니다."}
 
 
@@ -1058,6 +1093,10 @@ async def upload_mold_photo(
         .execute()
         .data
     )
+    try:
+        _touch_molds([mold_id], "photo", actor, now.isoformat())
+    except Exception:
+        pass
     return {"message": f"사진 업로드 완료 ({size_kb}KB, {actor})", "photo": inserted[0]}
 
 

@@ -143,6 +143,11 @@
     #modelList label { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 6px; cursor: pointer; }
     #modelList label:hover { background: #f1f5f9; }
     #modelList input { width: auto; margin: 0; }
+    #busy { position: fixed; inset: 0; z-index: 350; background: rgba(255,255,255,.55); display: flex; align-items: center; justify-content: center; cursor: progress; }
+    .busybox { background: #0f172a; color: #fff; border-radius: 14px; padding: 18px 26px; display: flex; align-items: center; gap: 12px; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+    .spin { width: 22px; height: 22px; border: 3px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .lastby { white-space: nowrap; font-weight: 400; }
     .qrcard { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #fff; }
     .qrcard .sbtns { margin-top: 6px; }
     .btngrp { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
@@ -379,7 +384,7 @@
         <div class="muted small" id="queueHint" style="margin:6px 0 8px;">표의 ID를 누르면 선택/취소됩니다. 선택한 금형은 아진번호 단위로 한 번에 이동합니다.</div>
         <div class="row">
           <select id="bulkTargetLoc"></select>
-          <input id="bulkStatus" type="text" placeholder="상태 (예: 정상, 수리요청)" />
+          <input id="bulkStatus" type="text" value="정상" placeholder="상태 (예: 정상, 수리요청)" />
           <input id="bulkMemo" type="text" placeholder="이동/상태 메모" />
           <button class="primary" onclick="submitBulkMove()" style="flex:0 0 auto;">선택 금형 일괄 이동 저장</button>
         </div>
@@ -512,8 +517,34 @@
     <span style="display:flex; gap:6px;"><button class="pf-b" onclick="zoomFull(1/1.5)">－</button><button class="pf-b" onclick="zoomFull(1.5)">＋</button><button class="pf-b" onclick="resetZoom()">1:1</button></span>
     <span style="display:flex; gap:6px;"><button class="pf-b" onclick="downloadPhoto(FULL.id)">⬇ 저장</button><button class="pf-b" onclick="deletePhoto(FULL.id)">🗑 삭제</button></span></div>
 </div>
+<div id="busy" class="hidden"><div class="busybox"><div class="spin"></div><div id="busyText">처리 중입니다...</div></div></div>
 <div id="toast"></div>
 
+<script>
+// 저장/수정/삭제/업로드 요청이 진행 중이면 화면을 잠그고 로딩 표시 (2중 실행 방지)
+(function () {
+  const _f = window.fetch.bind(window);
+  let pending = 0;
+  window.fetch = function (url, opts) {
+    const m = String((opts && opts.method) || "GET").toUpperCase();
+    if (m === "GET" || typeof url !== "string" || url.indexOf("/api/") !== 0) return _f(url, opts);
+    pending++;
+    const up = opts && typeof FormData !== "undefined" && opts.body instanceof FormData;
+    document.getElementById("busyText").textContent = up ? "업로드 중입니다... 잠시만 기다려 주세요" : "처리 중입니다...";
+    document.getElementById("busy").classList.remove("hidden");
+    const ae = document.activeElement;
+    const btn = ae && ae.tagName === "BUTTON" && !ae.disabled ? ae : null;
+    if (btn) btn.disabled = true;
+    const done = () => {
+      if (btn) btn.disabled = false;
+      if (--pending <= 0) { pending = 0; document.getElementById("busy").classList.add("hidden"); }
+    };
+    let pr;
+    try { pr = _f(url, opts); } catch (e) { done(); throw e; }
+    return pr.then(r => { done(); return r; }, e => { done(); throw e; });
+  };
+})();
+</script>
 <script>
 // 모든 /api/ 호출을 /api/index?__path=... 형태로 보내 Vercel 경로 처리와 무관하게 동작시킴
 (function () {
@@ -843,6 +874,19 @@ async function resetFilters() {
   toast("초기화했습니다.");
 }
 
+function shortDt(t) { const d = new Date(t); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; }
+function lastByHtml(m) {
+  const items = [["이동", m.moved_by, m.moved_at], ["사진", m.photo_by, m.photo_at], ["메모", m.memo_by, m.memo_at]].filter(x => x[1]);
+  if (!items.length) return m.updated_by ? `<span class="muted small">변경</span> <strong>${esc(m.updated_by)}</strong>` : "";
+  return items.map(([l, b, t]) => `<div class="lastby"><span class="muted small">${l}</span> <strong>${esc(b)}</strong> <span class="muted small">${esc(shortDt(t))}</span></div>`).join("");
+}
+function syncRow(mold) {
+  const row = CURRENT_MOLDS.find(x => x.id === mold.id);
+  if (!row) return;
+  ["core_status", "status_memo", "updated_by", "updated_at", "moved_by", "moved_at", "photo_by", "photo_at", "memo_by", "memo_at"].forEach(k => { if (k in mold) row[k] = mold[k]; });
+  renderMoldTable();
+}
+
 function moldRowHtml(m) {
   return `<tr class="mr" data-qid="${m.id}">
     <td class="idc" data-label="ID" onclick="toggleQueue(${m.id})" title="눌러서 선택/취소"><span class="idbox"></span><span class="idn">${m.id}</span></td>
@@ -861,7 +905,7 @@ function moldRowHtml(m) {
         <button onclick="openPhotos(${m.id})">사진정보</button>
         <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>
       </div></div></td>
-    <td data-label="최종 변경자">${esc(m.updated_by)}</td>
+    <td data-label="최종 변경자">${lastByHtml(m)}</td>
   </tr>`;
 }
 
@@ -1030,7 +1074,7 @@ async function doBulkMove(toWarehouse) {
   if (!res.ok) return alert(data.detail || "이동 실패");
   toast(data.message);
   document.getElementById("bulkMemo").value = "";
-  document.getElementById("bulkStatus").value = "";
+  document.getElementById("bulkStatus").value = "정상";
   clearQueue(true);
   Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
   if (LIST.loaded) await loadMolds(true, true);
@@ -1291,6 +1335,7 @@ async function deletePhoto(pid) {
   const next = before[bi + 1] || before[bi - 1];
   PHOTO_STATE.photos = PHOTO_STATE.photos.filter(x => x.id !== pid);
   delete DETAIL_CACHE[PHOTO_STATE.moldId];
+  getDetail(PHOTO_STATE.moldId, true).then(d => syncRow(d.mold)).catch(() => {});
   hidePhoto();
   if (inFull) { if (next) { FULL.id = next.id; renderFull(); } else closeFull(); }
   toast(data.message || "삭제했습니다.");
@@ -1377,6 +1422,7 @@ async function uploadPhoto(inputEl) {
     if (!res.ok) return alert(data.detail || "사진 업로드 실패");
     toast(data.message || "사진 업로드 완료");
     const d = await getDetail(id, true);
+    syncRow(d.mold);
     if (PHOTO_STATE.moldId === id) { PHOTO_STATE.photos = d.photos || []; renderPhotoGrid(); }
   } catch (e) {
     inputEl.value = "";
@@ -1403,8 +1449,8 @@ function memoHtml(d) {
   const moves = (d.history || []).map(h => `<li><b>${esc(h.actor_initial)}</b> <span class="muted">${esc(fmtDt(h.created_at))}</span>
       ${esc(h.from_warehouse || "-")} → ${esc(h.to_warehouse || "-")}${h.memo ? " · " + esc(h.memo) : ""}</li>`).join("");
   return `<div class="fld"><span>금형/코어 상태</span><input id="memoStatus" type="text" value="${esc(d.mold.core_status)}" placeholder="예: 정상, 11차, 수리요청"></div>
-    <div class="fld"><span>메모 (금형 상태 · 특이사항)</span><textarea id="memoText" rows="3" placeholder="내용을 입력하고 저장하세요"></textarea></div>
-    <div class="btnrow" style="margin:0 0 6px;"><button class="primary" onclick="saveMemo()">💾 메모 저장 (${esc(CURRENT_USER.initial)})</button></div>
+    <div class="fld"><span>메모 (금형 상태 · 특이사항)</span><textarea id="memoText" rows="3" placeholder="메모 내용을 입력하면 저장할 수 있습니다" oninput="document.getElementById('memoSaveBtn').disabled = !this.value.trim()"></textarea></div>
+    <div class="btnrow" style="margin:0 0 6px;"><button class="primary" id="memoSaveBtn" onclick="saveMemo()" disabled>💾 메모 저장 (${esc(CURRENT_USER.initial)})</button></div>
     <h4 style="margin:12px 0 2px;">메모 기록</h4><ul class="log">${memos || '<li class="muted">저장된 메모가 없습니다.</li>'}</ul>
     <h4 style="margin:12px 0 2px;">이동 이력</h4><ul class="log">${moves || '<li class="muted">이동 이력이 없습니다.</li>'}</ul>`;
 }
@@ -1416,15 +1462,14 @@ function cancelMemoEdit() { MEMO_EDIT = null; rerenderMemo(); }
 async function refreshAfterMemoChange(id) {
   MEMO_EDIT = null;
   const d = await getDetail(id, true);
-  const row = CURRENT_MOLDS.find(x => x.id === id);
-  if (row) { Object.assign(row, { core_status: d.mold.core_status, status_memo: d.mold.status_memo }); renderMoldTable(); }
-  if (MEMO_ID === id) setModalBody(moldHead(d.mold) + memoHtml(d)); 
+  syncRow(d.mold);
+  if (MEMO_ID === id) setModalBody(moldHead(d.mold) + memoHtml(d));
 }
 
 async function saveMemoEdit(mid) {
   const memo = document.getElementById("editText").value.trim();
   const status = document.getElementById("editStatus").value.trim();
-  if (!memo && !status) return alert("메모 또는 상태를 입력해 주세요.");
+  if (!memo) return alert("메모 내용을 입력해 주세요.");
   const res = await fetch("/api/memos/" + mid, { method: "PUT", headers: authHeaders(), body: JSON.stringify({ memo, core_status: status || null }) });
   const data = await safeJson(res);
   if (!res.ok) return alert(data.detail || "수정 실패");
@@ -1451,7 +1496,7 @@ async function saveMemo() {
   if (!id) return;
   const memo = document.getElementById("memoText").value.trim();
   const status = document.getElementById("memoStatus").value.trim();
-  if (!memo && !status) return alert("메모 또는 상태를 입력해 주세요.");
+  if (!memo) return alert("메모 내용을 입력해 주세요.");
   const res = await fetch(`/api/molds/${id}/memo`, {
     method: "POST",
     headers: authHeaders(),
@@ -1461,11 +1506,7 @@ async function saveMemo() {
   if (!res.ok) return alert(data.detail || "저장 실패");
   toast(data.message || "저장 완료");
   const d = await getDetail(id, true);
-  const row = CURRENT_MOLDS.find(x => x.id === id);
-  if (row) {
-    Object.assign(row, { core_status: d.mold.core_status, status_memo: d.mold.status_memo, updated_by: d.mold.updated_by, updated_at: d.mold.updated_at });
-    renderMoldTable();
-  }
+  syncRow(d.mold);
   if (MEMO_ID === id) setModalBody(moldHead(d.mold) + memoHtml(d));
 }
 

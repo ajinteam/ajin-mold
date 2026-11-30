@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS molds (
     status_memo TEXT NOT NULL DEFAULT '',     -- 최근 메모
     updated_by TEXT NOT NULL DEFAULT '',      -- 최종 변경자(이니셜)
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    moved_by TEXT, moved_at TIMESTAMPTZ,       -- 금형이동 최종 변경자
+    photo_by TEXT, photo_at TIMESTAMPTZ,       -- 사진 최종 변경자
+    memo_by  TEXT, memo_at  TIMESTAMPTZ,       -- 메모 최종 변경자
     UNIQUE (model_name, mold_key)
 );
 
