@@ -7,6 +7,7 @@ import re
 import os
 import secrets
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -113,6 +114,11 @@ def read_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+_USER_CACHE: Dict[Any, Any] = {}
+_MODELS_CACHE: Dict[Any, Any] = {}
+_POOL = ThreadPoolExecutor(max_workers=4)
+
+
 def get_current_user(
     authorization: Optional[str] = Header(default=None),
     x_auth_token: Optional[str] = Header(default=None),
@@ -125,6 +131,9 @@ def get_current_user(
     session = read_token(token)
     if not session:
         raise HTTPException(status_code=401, detail="세션이 만료되었습니다. 다시 로그인해 주세요.")
+    hit = _USER_CACHE.get(session.get("id"))
+    if hit and time.time() - hit[0] < 5:      # 5초 이내 재조회 생략 (속도)
+        return dict(hit[1])
     rows = (
         supabase.table("users")
         .select("id, username, full_name, initial, role, assigned_location, is_active")
@@ -136,7 +145,9 @@ def get_current_user(
     if not rows or not rows[0].get("is_active"):
         raise HTTPException(status_code=401, detail="비활성화되었거나 삭제된 계정입니다.")
     u = rows[0]
-    return {k: u.get(k) for k in ("id", "username", "full_name", "initial", "role", "assigned_location")}
+    info = {k: u.get(k) for k in ("id", "username", "full_name", "initial", "role", "assigned_location")}
+    _USER_CACHE[session.get("id")] = (time.time(), info)
+    return dict(info)
 
 
 def require_master(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
@@ -662,6 +673,7 @@ async def upload_excel(
         f"{x['model_name']} ({x['model_name2']}): 금형 {x['molds']}개 (신규 {x['new']}, 갱신 {x['updated']}), 하위품목 {x['parts']}건"
         for x in summary
     ]
+    _MODELS_CACHE.clear()
     return {"message": "엑셀 반영 완료\n" + "\n".join(lines), "summary": summary}
 
 
@@ -682,6 +694,7 @@ def admin_delete_model(name: str = Query(...), _: Dict[str, Any] = Depends(requi
     except Exception:
         pass
     supabase.table("molds").delete().eq("model_name", name).execute()
+    _MODELS_CACHE.clear()
     return {"message": f"모델 '{name}' 및 금형 {len(ids)}개 삭제 완료"}
 
 
@@ -689,6 +702,10 @@ def admin_delete_model(name: str = Query(...), _: Dict[str, Any] = Depends(requi
 
 @app.get("/api/models")
 def list_models(user: Dict[str, Any] = Depends(get_current_user)):
+    ckey = (user.get("role") == "vendor", (user.get("assigned_location") or "") if user.get("role") == "vendor" else "")
+    hit = _MODELS_CACHE.get(ckey)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
     agg: Dict[str, Dict[str, Any]] = {}
     start = 0
     while True:
@@ -702,7 +719,9 @@ def list_models(user: Dict[str, Any] = Depends(get_current_user)):
         if len(page) < 1000:
             break
         start += 1000
-    return {"models": sorted(agg.values(), key=lambda x: x["model_name"])}
+    result = {"models": sorted(agg.values(), key=lambda x: x["model_name"])}
+    _MODELS_CACHE[ckey] = (time.time(), result)
+    return result
 
 
 @app.get("/api/molds")
@@ -760,24 +779,46 @@ def search_molds(
 @app.get("/api/molds/{mold_id}")
 def get_mold_detail(mold_id: int, user: Dict[str, Any] = Depends(get_current_user)):
     mold = _get_mold_or_404(mold_id, user)
-    parts = (
-        supabase.table("mold_parts").select("line_no, dw_no, mold_no, part_description, qty")
-        .eq("mold_id", mold_id).order("line_no").execute().data or []
-    )
-    photos = (
-        supabase.table("mold_photos")
-        .select("id, public_url, thumb_url, file_size_kb, uploaded_by, taken_at, uploaded_at")
-        .eq("mold_id", mold_id).order("taken_at", desc=True).limit(300).execute().data or []
-    )
-    memos = (
-        supabase.table("mold_memos").select("id, memo, core_status, actor_initial, created_at")
-        .eq("mold_id", mold_id).order("created_at", desc=True).limit(100).execute().data or []
-    )
-    history = (
-        supabase.table("transfer_history").select("from_warehouse, to_warehouse, core_status, memo, actor_initial, created_at")
-        .eq("mold_id", mold_id).order("created_at", desc=True).limit(30).execute().data or []
-    )
+
+    def q_parts():
+        return (supabase.table("mold_parts").select("line_no, dw_no, mold_no, part_description, qty")
+                .eq("mold_id", mold_id).order("line_no").execute().data or [])
+
+    def q_photos():
+        return (supabase.table("mold_photos")
+                .select("id, public_url, thumb_url, file_size_kb, uploaded_by, taken_at, uploaded_at")
+                .eq("mold_id", mold_id).order("taken_at", desc=True).limit(300).execute().data or [])
+
+    def q_memos():
+        return (supabase.table("mold_memos").select("id, memo, core_status, actor_initial, created_at")
+                .eq("mold_id", mold_id).order("created_at", desc=True).limit(100).execute().data or [])
+
+    def q_hist():
+        return (supabase.table("transfer_history").select("from_warehouse, to_warehouse, core_status, memo, actor_initial, created_at")
+                .eq("mold_id", mold_id).order("created_at", desc=True).limit(30).execute().data or [])
+
+    fs = [_POOL.submit(f) for f in (q_parts, q_photos, q_memos, q_hist)]   # 4개 조회를 동시에
+    parts, photos, memos, history = [f.result() for f in fs]
     return {"mold": mold, "parts": parts, "photos": photos, "memos": memos, "history": history}
+
+
+@app.delete("/api/photos/{photo_id}")
+def delete_photo(photo_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    rows = supabase.table("mold_photos").select("id, mold_id, storage_path, thumb_path, uploaded_by").eq("id", photo_id).execute().data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="사진을 찾을 수 없습니다.")
+    ph = rows[0]
+    _get_mold_or_404(ph["mold_id"], user, "id, current_warehouse")
+    if user.get("role") == "vendor" and (ph.get("uploaded_by") or "") != (user.get("initial") or ""):
+        raise HTTPException(status_code=403, detail="업체 계정은 본인이 올린 사진만 삭제할 수 있습니다.")
+    try:
+        paths = [p for p in (ph.get("storage_path"), ph.get("thumb_path")) if p]
+        if paths:
+            supabase.storage.from_(STORAGE_BUCKET).remove(paths)
+    except Exception:
+        pass
+    supabase.table("mold_photos").delete().eq("id", photo_id).execute()
+    return {"message": "사진을 삭제했습니다."}
 
 
 # ------------------ 선택한 금형 일괄 이동 & 메모 ------------------
@@ -830,6 +871,7 @@ def bulk_move_molds(payload: BulkMoveRequest, user: Dict[str, Any] = Depends(get
         ]
     ).execute()
 
+    _MODELS_CACHE.clear()
     return {"message": f"{len(found_ids)}건 위치 이동 완료 (기록자: {actor})", "moved_ids": found_ids, "actor_initial": actor}
 
 

@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>금형 QR · 위치 · 사진 관리</title>
   <script src="https://unpkg.com/html5-qrcode"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
   <style>
     :root {
       --bg: #f4f6f9;
@@ -134,6 +133,17 @@
     button.mchip.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
     #headerControls button.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
     .tblwrap { overflow-x: auto; }
+    .msel { position: relative; }
+    .msel-btn { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 8px; }
+    .msel-panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.18); padding: 8px; max-width: 520px; }
+    .msel-panel input { width: 100%; margin-bottom: 6px; }
+    #modelList { max-height: min(50vh, 320px); overflow: auto; }
+    #modelList label { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 6px; cursor: pointer; }
+    #modelList label:hover { background: #f1f5f9; }
+    #modelList input { width: auto; margin: 0; }
+    .qrcard { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #fff; }
+    .qrcard .sbtns { margin-top: 6px; }
+    #tabQr .row button.mini, .qrcard .row button { width: auto !important; flex: 0 0 auto !important; }
     table.mt { width: 100%; border-collapse: collapse; font-size: 13px; }
     .mt th { background: #e8eef6; border: 1px solid #cbd5e1; padding: 8px 6px; white-space: nowrap; text-align: center; }
     .mt td { border: 1px solid #dbe3ee; padding: 6px 8px; vertical-align: middle; }
@@ -224,7 +234,7 @@
       .row > * { flex: 1 1 100%; }
       .row > button { flex: 1 1 100% !important; }
       #headerControls { width: 100%; }
-      #headerControls > button { flex: 1 1 45% !important; min-height: 40px; font-size: 13px; }
+      #headerControls { gap: 4px; flex-wrap: nowrap; } #headerControls > button { flex: 1 1 0 !important; min-height: 38px; font-size: 12px; padding: 6px 2px; white-space: nowrap; } header { padding: 8px 10px; }
       .badge { display: inline-block; margin-top: 4px; font-size: 12px; }
       table.resp thead { display: none; }
       table.resp, table.resp tbody, table.resp tr, table.resp td { display: block; width: 100%; }
@@ -256,6 +266,7 @@
     <span id="userBanner" class="badge hidden"></span>
   </div>
   <div id="headerControls" class="row hidden" style="flex:0 0 auto;">
+    <button data-tab="qr" class="qr-only" onclick="switchTab('qr')">QR스캔</button>
     <button data-tab="field" class="active" onclick="switchTab('field')">금형조회</button>
     <button data-tab="pc" id="btnTabPc" onclick="switchTab('pc')">정보업로드</button>
     <button data-tab="master" id="btnTabMaster" class="hidden" onclick="switchTab('master')">마스터설정</button>
@@ -282,20 +293,47 @@
   <!-- 메인 앱 영역 -->
   <div id="appBox" class="hidden">
 
+    <!-- 0. QR 스캔 (모바일 전용) -->
+    <div id="tabQr" class="hidden qr-only">
+      <div id="scannerCard" class="card">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <strong>QR 연속 스캔</strong>
+          <span style="display:flex; gap:6px; flex:0 0 auto;">
+            <button class="mini primary" onclick="openScanner()">📷 카메라 시작</button>
+            <button class="mini" onclick="stopScanner()">카메라 끄기</button>
+          </span>
+        </div>
+        <div id="qrReader" style="width:100%; max-width:300px; margin:auto;"></div>
+        <div class="muted small" style="margin-top:6px; text-align:center;">스캔한 금형은 자동으로 선택되어 아래 목록에 쌓입니다.</div>
+      </div>
+      <div id="moveSlotQr"></div>
+      <div class="card">
+        <div class="row between" style="margin-bottom:8px;">
+          <strong>스캔한 금형 <span id="qrCount">0</span>건</strong>
+          <button class="mini" onclick="clearQueue()" style="flex:0 0 auto;">전체 비우기</button>
+        </div>
+        <div id="qrList"></div>
+      </div>
+    </div>
+
     <!-- 1. 금형 조회 -->
     <div id="tabField">
 
       <!-- 모델 선택 + 검색 -->
       <div class="card">
-        <div class="row between">
-          <strong>업로드된 모델 <span class="muted small">(눌러서 선택 · 복수 선택 가능)</span></strong>
-          <span style="flex:0 0 auto;">
-            <button class="mini" onclick="selectAllModels(true)">전체 선택</button>
-            <button class="mini" onclick="selectAllModels(false)">선택 해제</button>
-          </span>
+        <label class="small muted" style="display:block; margin-bottom:4px;">모델 선택 (복수 선택 가능 · 선택 없음 = 전체 모델)</label>
+        <div class="msel" id="modelSel">
+          <button type="button" id="modelBtn" class="msel-btn" onclick="toggleModelPanel(event)"><span id="modelBtnText">전체 모델</span><span>▾</span></button>
+          <div id="modelPanel" class="msel-panel hidden" onclick="event.stopPropagation()">
+            <input id="modelSearch" type="text" placeholder="모델 검색" oninput="renderModelList()" />
+            <div class="row" style="margin-bottom:6px;">
+              <button class="mini" onclick="selectAllModels(true)">전체 선택</button>
+              <button class="mini" onclick="selectAllModels(false)">선택 해제</button>
+              <button class="mini primary" onclick="toggleModelPanel()">완료</button>
+            </div>
+            <div id="modelList"></div>
+          </div>
         </div>
-        <div id="modelChips" class="chips"></div>
-        <div class="muted small" id="modelSelInfo"></div>
 
         <div class="filters" onkeydown="if(event.key==='Enter') loadMolds(true)">
           <input id="fAjin" type="text" placeholder="아진 No (예: 6)" />
@@ -305,41 +343,24 @@
           <select id="filterLoc"><option value="">전체 보관위치</option></select>
         </div>
         <div class="btnrow">
-          <button class="primary" onclick="loadMolds(true)">🔍 조회 (선택 모델 불러오기)</button>
+          <button class="primary" onclick="loadMolds(true)">🔍 조회</button>
           <button onclick="resetFilters()">🔄 초기화</button>
         </div>
         <div class="muted small" style="margin-top:6px;">모델을 선택하지 않고 조회하면 전체 모델에서 검색합니다. 아진·토미·도번·제품은 하위 품목까지 함께 찾습니다.</div>
       </div>
 
-      <!-- 선택된 금형 이동 -->
+      <div id="moveSlotField">
       <div id="scanQueueCard" class="card">
         <div class="row between">
           <strong>선택된 금형 (<span id="queueCount">0</span>건) · 기록자: <span class="actorLabel"></span></strong>
         </div>
-        <div class="muted small" style="margin:6px 0 8px;">표의 ID를 누르면 선택/취소됩니다. 선택한 금형은 아진번호 단위로 한 번에 이동합니다.</div>
+        <div class="muted small" id="queueHint" style="margin:6px 0 8px;">표의 ID를 누르면 선택/취소됩니다. 선택한 금형은 아진번호 단위로 한 번에 이동합니다.</div>
         <div class="row">
           <select id="bulkTargetLoc"></select>
           <input id="bulkStatus" type="text" placeholder="상태 (예: 정상, 수리요청)" />
           <input id="bulkMemo" type="text" placeholder="이동/상태 메모" />
           <button class="primary" onclick="submitBulkMove()" style="flex:0 0 auto;">선택 금형 일괄 이동 저장</button>
         </div>
-      </div>
-
-      <!-- QR 스캔 -->
-      <div class="big-actions qr-only">
-        <button class="primary big-btn" onclick="openScanner('move')">📷 QR 연속 스캔 · 선택</button>
-        <button class="accent big-btn" onclick="openScanner('photo')">📸 QR 스캔 · 사진정보</button>
-        <label class="big-btn" style="border:1px solid var(--border); background:#fff; cursor:pointer; display:block; font-weight:600;">
-          🖼️ 사진으로 QR 인식 (카메라 권한 없이)
-          <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="scanFromPhoto(this)" />
-        </label>
-      </div>
-      <div id="scannerCard" class="card hidden qr-only">
-        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-          <strong id="scannerModeLabel">QR 카메라 스캔</strong>
-          <button onclick="stopScanner()" style="flex:0 0 auto;">카메라 닫기</button>
-        </div>
-        <div id="qrReader" style="width:100%; max-width:420px; margin:auto;"></div>
       </div>
 
       <!-- 금형 목록 -->
@@ -482,7 +503,6 @@ let CURRENT_MOLDS = [];
 let QUEUE = [];
 let CURRENT_DETAIL_MOLD_ID = null;
 let SCANNER_INSTANCE = null;
-let SCAN_MODE = "move";
 let CURRENT_TAB = "field";
 
 // ---------- 뒤로가기(history): 앱이 닫히지 않고 바로 전 단계(창 → 탭 → 조회 화면)로 ----------
@@ -588,8 +608,7 @@ async function initSession() {
     document.getElementById("tabPc")?.remove();
   }
 
-  await loadLocations();
-  await loadModels();
+  await Promise.all([loadLocations(), loadModels()]);
   if (CURRENT_USER.role === "vendor") await loadMolds(true);
   else renderMoldTable();
   if (CURRENT_USER.role === "master") await loadAdminData();
@@ -600,13 +619,13 @@ function switchTab(tab, fromPop) {
   if (tab === "pc" && (!CURRENT_USER || CURRENT_USER.role === "vendor")) return;
   if (tab === CURRENT_TAB && !fromPop) return;
 
-  if (tab !== CURRENT_TAB) {          // 창이 바뀌면 선택된 금형 해제
+  const changed = tab !== CURRENT_TAB;
+  stopScanner(true);
+  if (changed) {                      // 창이 바뀌면 선택된 금형 해제
     QUEUE = [];
-    renderQueue();
   }
   if (!fromPop) {
     const scanning = LAYERS[LAYERS.length - 1] === "scan";
-    stopScanner(true);
     if (tab !== "field") {
       if (scanning) replaceTopLayer("tab");
       else if (!LAYERS.includes("tab")) pushLayer("tab");
@@ -616,12 +635,23 @@ function switchTab(tab, fromPop) {
   }
   CURRENT_TAB = tab;
 
-  [["tabField", "field"], ["tabPc", "pc"], ["tabMaster", "master"]].forEach(([id, name]) => {
+  // 이동 입력칸은 QR스캔/금형조회 화면 중 지금 보이는 곳으로 옮겨 붙임
+  const card = document.getElementById("scanQueueCard");
+  const slot = document.getElementById(tab === "qr" ? "moveSlotQr" : "moveSlotField");
+  if (card && slot && card.parentNode !== slot) slot.appendChild(card);
+  const hint = document.getElementById("queueHint");
+  if (hint) hint.textContent = tab === "qr"
+    ? "QR을 스캔하면 금형이 자동 선택됩니다. 위치를 고르고 한 번에 이동하세요."
+    : "표의 ID를 누르면 선택/취소됩니다. 선택한 금형은 아진번호 단위로 한 번에 이동합니다.";
+  renderQueue();
+
+  [["tabQr", "qr"], ["tabField", "field"], ["tabPc", "pc"], ["tabMaster", "master"]].forEach(([id, name]) => {
     const el = document.getElementById(id);
     if (el) el.classList.toggle("hidden", tab !== name);
   });
   document.querySelectorAll("#headerControls button[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   if (tab === "pc") loadModels();
+  if (tab === "qr" && !fromPop) openScanner();
 }
 
 async function loadLocations() {
@@ -653,7 +683,7 @@ async function loadLocations() {
 }
 
 // ================= 금형 조회 =================
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 60;
 let MODELS = [];
 let SELECTED_MODELS = new Set();
 let LIST = { offset: 0, total: 0, params: "", loaded: false };
@@ -682,19 +712,36 @@ async function loadModels() {
 }
 
 function renderModelChips() {
-  const box = document.getElementById("modelChips");
-  if (!MODELS.length) {
-    box.innerHTML = '<span class="muted">업로드된 모델이 없습니다. [정보업로드]에서 엑셀을 올려주세요.</span>';
-  } else {
-    box.innerHTML = MODELS.map((m, i) => `
-      <button class="mchip ${SELECTED_MODELS.has(m.model_name) ? "on" : ""}" onclick="toggleModel(${i})" title="${esc(m.model_name2)}">
-        <span>${esc(m.model_name)} <small>(${m.count})</small></span>
-        ${m.model_name2 ? `<span class="m2">${esc(m.model_name2)}</span>` : ""}
-      </button>`).join("");
-  }
-  document.getElementById("modelSelInfo").textContent =
-    SELECTED_MODELS.size ? `${SELECTED_MODELS.size}개 모델 선택됨` : "선택 없음 = 전체 모델에서 조회";
+  const n = SELECTED_MODELS.size;
+  document.getElementById("modelBtnText").textContent =
+    !MODELS.length ? "업로드된 모델 없음"
+    : n === 0 ? "전체 모델"
+    : n === 1 ? [...SELECTED_MODELS][0]
+    : `${[...SELECTED_MODELS][0]} 외 ${n - 1}개`;
+  renderModelList();
 }
+
+function renderModelList() {
+  const box = document.getElementById("modelList");
+  if (!box) return;
+  const kw = (document.getElementById("modelSearch").value || "").trim().toLowerCase();
+  const items = MODELS.map((m, i) => ({ m, i })).filter(x => !kw || (x.m.model_name + " " + (x.m.model_name2 || "")).toLowerCase().includes(kw));
+  box.innerHTML = items.length ? items.map(({ m, i }) => `
+    <label><input type="checkbox" ${SELECTED_MODELS.has(m.model_name) ? "checked" : ""} onchange="toggleModel(${i})">
+      <span><strong>${esc(m.model_name)}</strong> <span class="muted small">(${m.count}) ${esc(m.model_name2 || "")}</span></span></label>`).join("")
+    : '<div class="muted small" style="padding:8px;">일치하는 모델이 없습니다.</div>';
+}
+
+function toggleModelPanel(ev) {
+  if (ev) ev.stopPropagation();
+  const pn = document.getElementById("modelPanel");
+  pn.classList.toggle("hidden");
+  if (!pn.classList.contains("hidden")) { document.getElementById("modelSearch").value = ""; renderModelList(); }
+}
+document.addEventListener("click", e => {
+  const pn = document.getElementById("modelPanel");
+  if (pn && !pn.classList.contains("hidden") && !e.target.closest("#modelSel")) pn.classList.add("hidden");
+});
 
 function toggleModel(i) {
   const n = MODELS[i].model_name;
@@ -752,8 +799,7 @@ async function resetFilters() {
   LOAD_SEQ++;
   CURRENT_MOLDS = [];
   LIST = { offset: 0, total: 0, params: "", loaded: false };
-  await loadLocations();              // 모델/보관위치 목록도 다시 불러옴
-  await loadModels();
+  await Promise.all([loadLocations(), loadModels()]);   // 모델/보관위치 목록도 다시 불러옴
   if (CURRENT_USER && CURRENT_USER.role === "vendor") await loadMolds(true);
   else renderMoldTable();
   toast("초기화했습니다.");
@@ -808,8 +854,37 @@ function renderMoldTable() {
 }
 
 // ---------- 선택(ID) / 이동 ----------
+function qrCardHtml(m) {
+  return `<div class="qrcard">
+    <div class="row between"><strong>#${esc(m.ajin_no)} · ${esc(m.model_name)}</strong>
+      <button class="mini" onclick="removeQueue(${m.id})" style="flex:0 0 auto;">✕ 해제</button></div>
+    <div class="small muted">MOLD ${esc(m.mold_no)} · ${esc(m.current_warehouse || "-")}</div>
+    <div class="small">${esc(m.part_description)}</div>
+    <div class="sbtns">
+      ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
+      <button onclick="openDetail(${m.id})">상세정보</button>
+      <button onclick="openPhotos(${m.id})">사진정보</button>
+      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>
+    </div></div>`;
+}
+
+function removeQueue(id) {
+  QUEUE = QUEUE.filter(x => x.id !== id);
+  renderQueue();
+}
+
+function renderQrList() {
+  const box = document.getElementById("qrList");
+  if (!box) return;
+  document.getElementById("qrCount").textContent = QUEUE.length;
+  box.innerHTML = QUEUE.length
+    ? QUEUE.slice().reverse().map(qrCardHtml).join("")     // 최근 스캔이 맨 위
+    : '<div class="muted small">아직 스캔한 금형이 없습니다.</div>';
+}
+
 function refreshSelection() {
   document.getElementById("queueCount").textContent = QUEUE.length;
+  renderQrList();
   const sel = new Set(QUEUE.map(x => x.id));
   document.querySelectorAll("tr[data-qid]").forEach(tr => {
     const on = sel.has(Number(tr.dataset.qid));
@@ -933,9 +1008,10 @@ function openDetail(id) {
 let PHOTO_STATE = { moldId: null, photos: [], order: "desc", sel: null };
 
 async function openPhotos(id) {
-  PHOTO_STATE = { moldId: id, photos: [], order: "desc", sel: null };
+  PHOTO_STATE = { moldId: id, photos: [], order: "desc", sel: null, mold: null };
   const d = await openMoldWindow(id, "사진정보", true, dd => {
     PHOTO_STATE.photos = dd.photos || [];
+    PHOTO_STATE.mold = dd.mold;
     return `<div class="row between" style="margin:4px 0 8px;">
         <span id="photoCount" class="muted"></span>
         <button class="mini" id="btnPhotoSort" onclick="togglePhotoSort()" style="flex:0 0 auto;"></button>
@@ -982,9 +1058,46 @@ function showPhoto(pid) {
   v.classList.remove("hidden");
   v.innerHTML = `<img src="${esc(p.public_url)}" alt="">
     <div class="small" style="margin:6px 0;">촬영 ${esc(fmtDt(p.taken_at))} · ${esc(p.uploaded_by)} · ${p.file_size_kb}KB</div>
-    <div class="row between"><a href="${esc(p.public_url)}" target="_blank" rel="noopener">원본 열기</a>
-    <button class="mini" onclick="hidePhoto()" style="flex:0 0 auto;">미리보기 닫기</button></div>`;
+    <div class="row" style="gap:6px;">
+      <button class="mini" onclick="downloadPhoto(${p.id})">⬇ 다운로드</button>
+      <button class="mini" onclick="deletePhoto(${p.id})" style="color:#b91c1c;">🗑 삭제</button>
+      <button class="mini" onclick="hidePhoto()">미리보기 닫기</button></div>`;
   renderPhotoGrid();
+}
+
+const DL_COUNT = {};
+async function downloadPhoto(pid) {
+  const p = PHOTO_STATE.photos.find(x => x.id === pid);
+  const m = PHOTO_STATE.mold;
+  if (!p || !m) return;
+  const clean = t => String(t || "").replace(/[\\/:*?"<>|#]/g, "-").trim();
+  const base = `${clean(m.model_name)}_${clean(m.ajin_no)}`;       // 예: CPH-302_2
+  DL_COUNT[base] = (DL_COUNT[base] || 0) + 1;
+  const name = base + (DL_COUNT[base] > 1 ? `_${DL_COUNT[base]}` : "") + ".jpg";
+  try {
+    const r = await fetch(p.public_url);
+    if (!r.ok) throw new Error("download failed");
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast("다운로드: " + name);
+  } catch (e) {
+    window.open(p.public_url, "_blank");                            // 실패 시 새 탭에서 열기 (길게 눌러 저장)
+    toast("직접 다운로드하지 못해 새 탭에서 열었습니다. (파일명: " + name + ")");
+  }
+}
+
+async function deletePhoto(pid) {
+  if (!confirm("이 사진을 삭제할까요? 삭제하면 복구할 수 없습니다.")) return;
+  const res = await fetch("/api/photos/" + pid, { method: "DELETE", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "삭제 실패");
+  PHOTO_STATE.photos = PHOTO_STATE.photos.filter(x => x.id !== pid);
+  delete DETAIL_CACHE[PHOTO_STATE.moldId];
+  hidePhoto();
+  toast(data.message || "삭제했습니다.");
 }
 
 function hidePhoto() {
@@ -1130,12 +1243,8 @@ function cameraHelpMessage(e) {
   return msg + "\n\n(" + e + ")";
 }
 
-async function openScanner(mode) {
-  SCAN_MODE = mode;
-  document.getElementById("scannerModeLabel").textContent =
-    mode === "move" ? "QR 연속 스캔 (스캔한 금형이 아래 목록에서 선택됩니다)" : "QR 스캔 (스캔 즉시 사진정보 열기)";
-  if (SCANNER_INSTANCE && SCANNER_INSTANCE.isScanning) return;   // 이미 켜져 있으면 모드만 바꿈
-  document.getElementById("scannerCard").classList.remove("hidden");
+async function openScanner() {
+  if (SCANNER_INSTANCE && SCANNER_INSTANCE.isScanning) return;
 
   if (!SCANNER_INSTANCE) {
     SCANNER_INSTANCE = new Html5Qrcode("qrReader");
@@ -1148,9 +1257,7 @@ async function openScanner(mode) {
         await handleScannedQr(decodedText.trim());
       }
     );
-    if (!LAYERS.includes("scan")) pushLayer("scan");
   } catch (e) {
-    document.getElementById("scannerCard").classList.add("hidden");
     alert(cameraHelpMessage(e));
   }
 }
@@ -1161,61 +1268,7 @@ async function stopScanner(silent) {   // silent: 뒤로가기 기록은 건드�
       await SCANNER_INSTANCE.stop();
     }
   } catch (e) {}
-  document.getElementById("scannerCard").classList.add("hidden");
   if (!silent) dropLayer("scan");
-}
-
-// 카메라 권한 없이: 휴대폰 기본 카메라로 QR을 찍어서 인식 (이동목록에 담고 상세도 열기)
-async function decodeQrFromFile(file) {
-  let bmp = null;
-  try { bmp = await createImageBitmap(file); } catch (e) {}
-
-  // 1) 브라우저 내장 QR 인식 (Android Chrome 등)
-  if (bmp && "BarcodeDetector" in window) {
-    try {
-      const det = new BarcodeDetector({ formats: ["qr_code"] });
-      const found = await det.detect(bmp);
-      if (found && found.length) return found[0].rawValue;
-    } catch (e) {}
-  }
-  // 2) jsQR: 여러 크기로 줄여가며 시도 (고해상도 사진은 줄여야 잘 읽힘)
-  if (bmp && window.jsQR) {
-    for (const maxSide of [1000, 1500, 700, 2000]) {
-      const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-      const w = Math.max(1, Math.round(bmp.width * scale));
-      const h = Math.max(1, Math.round(bmp.height * scale));
-      const c = document.createElement("canvas");
-      c.width = w; c.height = h;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(bmp, 0, 0, w, h);
-      const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "attemptBoth" });
-      if (r && r.data) return r.data;
-    }
-  }
-  // 3) 마지막 수단: html5-qrcode 파일 스캔
-  try {
-    if (window.Html5Qrcode) return await new Html5Qrcode("qrFileHost").scanFile(file, false);
-  } catch (e) {}
-  return null;
-}
-
-async function scanFromPhoto(inputEl) {
-  if (!inputEl.files.length) return;
-  const file = inputEl.files[0];
-  inputEl.value = "";
-  toast("QR 인식 중...");
-  try {
-    await stopScanner();
-    const text = await decodeQrFromFile(file);
-    if (!text) {
-      alert("QR을 인식하지 못했습니다.\n· QR이 화면 가운데에 크게, 흔들리지 않게 찍어주세요.\n· 라벨이 반사되거나 구겨지지 않았는지 확인하세요.");
-      return;
-    }
-    SCAN_MODE = "move";
-    await handleScannedQr(String(text).trim(), true);
-  } catch (e) {
-    alert("QR 인식 중 오류: " + e);
-  }
 }
 
 // QR 내용: 3줄  →  모델명 / #아진번호 / 토미(MOLD) 번호
@@ -1247,17 +1300,10 @@ async function findMoldByLabel(lb) {
   return { mold: hit };
 }
 
-function ensureInList(m) {            // 스캔한 금형이 표에 없으면 맨 위에 추가해서 보이게 함
-  if (CURRENT_MOLDS.some(x => x.id === m.id)) return;
-  CURRENT_MOLDS.unshift(m);
-  LIST.loaded = true;
-  LIST.total = Math.max(LIST.total, CURRENT_MOLDS.length);
-  renderMoldTable();
-}
-
 let _lastScanText = "", _lastScanAt = 0;
 async function handleScannedQr(text, force) {
   const now = Date.now();
+  if (LAYERS.includes("modal")) return;          // 창이 열려 있으면 스캔 무시
   if (!force && text === _lastScanText && now - _lastScanAt < 2500) return;
   _lastScanText = text; _lastScanAt = now;
 
@@ -1275,15 +1321,9 @@ async function handleScannedQr(text, force) {
   if (!target) { toast(err || "금형을 찾을 수 없습니다."); return; }
   if (navigator.vibrate) navigator.vibrate(60);
 
-  if (SCAN_MODE === "photo") {
-    await stopScanner(true);
-    await openPhotos(target.id);
-    return;
-  }
   if (QUEUE.some(x => x.id === target.id)) {
     toast(`이미 선택됨: ${target.model_name} #${target.ajin_no}`);
   } else {
-    ensureInList(target);
     QUEUE.push(target);
     renderQueue();
     toast(`선택: ${target.model_name} #${target.ajin_no} (${QUEUE.length}건)`);
