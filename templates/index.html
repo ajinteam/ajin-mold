@@ -132,6 +132,8 @@
     button.mchip .m2 { font-size: 11px; font-weight: 500; opacity: .85; }
     button.mchip.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
     #headerControls button.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+    #headerControls { flex-wrap: nowrap; gap: 8px; }
+    #headerControls > button { flex: 0 0 auto; width: auto; min-width: 0; padding: 8px 16px; }
     .tblwrap { overflow-x: auto; }
     .msel { position: relative; }
     .msel-btn { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 8px; }
@@ -147,7 +149,9 @@
     table.sub { width: 100%; border-collapse: collapse; font-size: 13px; }
     table.sub th, table.sub td { border: 1px solid #e2e8f0; padding: 4px 8px; text-align: left; display: table-cell; width: auto; }
     table.sub th { background: #eef2f7; }
-    #photoFull { position: fixed; inset: 0; background: #000; z-index: 300; display: flex; flex-direction: column; touch-action: pan-y; user-select: none; }
+    #photoFull { position: fixed; inset: 0; background: #000; z-index: 300; display: flex; flex-direction: column; touch-action: none; user-select: none; }
+    #photoFull .pf-bot { flex-wrap: wrap; }
+    #photoFull img { transform-origin: center center; will-change: transform; -webkit-user-drag: none; }
     #photoFull .pf-top, #photoFull .pf-bot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; color: #fff; font-size: 14px; }
     #photoFull .pf-mid { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
     #photoFull img { max-width: 100%; max-height: 100%; object-fit: contain; }
@@ -158,7 +162,9 @@
     table.mt { width: 100%; border-collapse: collapse; font-size: 13px; }
     .mt th { background: #e8eef6; border: 1px solid #cbd5e1; padding: 8px 6px; white-space: nowrap; text-align: center; }
     .mt td { border: 1px solid #dbe3ee; padding: 6px 8px; vertical-align: middle; }
-    .mt tbody tr:nth-child(even) td { background: #f6f9fd; }
+    .mt tr.mr td { background: #eef4fb; font-weight: 600; }
+    .mt tr.mr .sbtns button { font-weight: 400; }
+    .mt tr.sr td { background: #fff; font-weight: 400; }
     .mt td.idc { text-align: center; cursor: pointer; user-select: none; font-weight: 700; background: #e8eef6 !important; min-width: 58px; white-space: nowrap; }
     .mt td.idc:hover { background: #cfe0ff !important; }
     .mt tr.sel td { background: #dbeafe !important; }
@@ -226,6 +232,9 @@
       table.mt, .mt tbody, .mt tr, .mt td { display: block; width: 100%; }
       .mt tr.mr { border: 1px solid #cbd5e1; border-radius: 12px; margin-bottom: 10px; overflow: hidden; background: #fff; }
       .mt td { border: 0; padding: 4px 10px; }
+      .mt tr.sr { border: 1px solid #dbe3ee; border-top: 0; margin: -10px 0 10px 12px; width: calc(100% - 12px); background: #fff; }
+      .mt tr.sr td.rep { display: none; }
+      .mt tr.sr:has(td.rep) td:first-child { display: none; }
       .mt td[data-label]::before { content: attr(data-label); display: inline-block; min-width: 96px; color: var(--muted); font-size: 12px; font-weight: 600; }
       .mt td.idc { text-align: left; padding: 12px 10px; font-size: 15px; }
       .mt td.idc::before { content: "선택 · ID"; min-width: 80px; font-size: 12px; font-weight: 600; opacity: .8; }
@@ -379,7 +388,7 @@
       <div class="card">
         <div class="row between" style="margin-bottom:8px;">
           <span id="listInfo" class="muted small"></span>
-          <span style="display:flex; gap:6px; flex:0 0 auto;">
+          <span style="display:flex; gap:6px; flex-wrap:wrap;">
             <button class="mini" onclick="selectVisible()">화면 전체 선택</button>
             <button class="mini" onclick="showAllParts()">하위 품목 전체보기</button>
             <button class="mini" onclick="hideAllParts()">하위 품목 해제</button>
@@ -500,6 +509,7 @@
     <button class="pf-nav r" onclick="stepFull(1)">›</button>
   </div>
   <div class="pf-bot"><span id="pfInfo" class="small"></span>
+    <span style="display:flex; gap:6px;"><button class="pf-b" onclick="zoomFull(1/1.5)">－</button><button class="pf-b" onclick="zoomFull(1.5)">＋</button><button class="pf-b" onclick="resetZoom()">1:1</button></span>
     <span style="display:flex; gap:6px;"><button class="pf-b" onclick="downloadPhoto(FULL.id)">⬇ 저장</button><button class="pf-b" onclick="deletePhoto(FULL.id)">🗑 삭제</button></span></div>
 </div>
 <div id="toast"></div>
@@ -861,10 +871,15 @@ const PARTS_CACHE = {};
 function subRowHtml(m) {
   if (!EXP_PARTS || !(m.part_count > 1)) return "";
   const ps = PARTS_CACHE[m.id];
-  if (!ps) return `<tr class="subrow"><td colspan="10" class="muted small">하위 품목 불러오는 중...</td></tr>`;
-  return `<tr class="subrow"><td colspan="10"><table class="sub"><thead><tr><th>No</th><th>D.W No</th><th>MOLD No</th><th>부품 설명</th><th>수량</th></tr></thead><tbody>
-    ${ps.map(p => `<tr><td>${esc(p.line_no)}</td><td>${esc(p.dw_no)}</td><td>${esc(p.mold_no)}</td><td>${esc(p.part_description)}</td><td>${esc(p.qty)}</td></tr>`).join("")}
-  </tbody></table></td></tr>`;
+  if (!ps) return `<tr class="sr"><td colspan="10" class="muted small">하위 품목 불러오는 중...</td></tr>`;
+  const rep = (lbl, v) => `<td class="rep" data-label="${lbl}">${v}</td>`;
+  return ps.slice(1).map(p => `<tr class="sr">
+    <td class="rep"></td>
+    ${rep("모델명", esc(m.model_name))}${rep("모델명2", esc(m.model_name2))}${rep("AJIN No", "#" + esc(m.ajin_no))}
+    <td data-label="D.W No">${esc(p.dw_no)}</td>
+    <td data-label="MOLD No">${esc(p.mold_no)}</td>
+    <td data-label="부품 설명">${esc(p.part_description)}</td>
+    <td class="rep"></td><td class="rep"></td><td class="rep"></td></tr>`).join("");
 }
 let _fetchingParts = false;
 async function fetchMissingParts() {
@@ -1147,6 +1162,7 @@ function renderFull() {
   let i = arr.findIndex(x => x.id === FULL.id);
   if (i < 0) { i = 0; FULL.id = arr[0].id; }
   const p = arr[i];
+  resetZoom();
   document.getElementById("pfImg").src = p.public_url;
   document.getElementById("pfCount").textContent = `${i + 1} / ${arr.length}`;
   document.getElementById("pfInfo").textContent = `촬영 ${fmtDt(p.taken_at)} · ${p.uploaded_by || ""}`;
@@ -1167,22 +1183,67 @@ function closeFull(fromPop) {
   document.getElementById("pfImg").removeAttribute("src");
   if (document.getElementById("photoGrid")) { renderPhotoGrid(); if (PHOTO_STATE.sel) showPhoto(PHOTO_STATE.sel); }
 }
+// 확대/축소: 두 손가락 핀치, 더블탭, 마우스 휠, ＋/－ 버튼. 확대 중에는 드래그로 이동, 원래 크기일 때만 좌우로 넘김
+const ZM = { s: 1, x: 0, y: 0 };
+function applyZoom() {
+  const img = document.getElementById("pfImg"), mid = img.parentNode;
+  const mx = Math.max(0, (img.clientWidth * ZM.s - mid.clientWidth) / 2);
+  const my = Math.max(0, (img.clientHeight * ZM.s - mid.clientHeight) / 2);
+  ZM.x = Math.max(-mx, Math.min(mx, ZM.x)); ZM.y = Math.max(-my, Math.min(my, ZM.y));
+  img.style.transform = `translate(${ZM.x}px, ${ZM.y}px) scale(${ZM.s})`;
+}
+function resetZoom() { ZM.s = 1; ZM.x = 0; ZM.y = 0; applyZoom(); }
+function zoomFull(f) {
+  ZM.s = Math.max(1, Math.min(6, ZM.s * f));
+  if (ZM.s === 1) { ZM.x = 0; ZM.y = 0; }
+  applyZoom();
+}
 (function () {
   const el = document.getElementById("photoFull");
-  let x0 = null, y0 = null;
-  el.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
-  el.addEventListener("touchend", e => {
-    if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
-    x0 = null;
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) stepFull(dx < 0 ? 1 : -1);   // 왼쪽으로 밀면 다음
+  const mid = el.querySelector(".pf-mid");
+  let g = null, lastTap = 0;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  mid.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) g = { mode: "pinch", d0: dist(e.touches), s0: ZM.s };
+    else if (e.touches.length === 1) g = { mode: "one", x0: e.touches[0].clientX, y0: e.touches[0].clientY, px: ZM.x, py: ZM.y, moved: false };
   }, { passive: true });
+  mid.addEventListener("touchmove", e => {
+    if (!g) return;
+    if (g.mode === "pinch" && e.touches.length === 2) {
+      ZM.s = Math.max(1, Math.min(6, g.s0 * dist(e.touches) / g.d0));
+      if (ZM.s === 1) { ZM.x = 0; ZM.y = 0; }
+      applyZoom();
+    } else if (g.mode === "one" && e.touches.length === 1) {
+      const dx = e.touches[0].clientX - g.x0, dy = e.touches[0].clientY - g.y0;
+      if (Math.abs(dx) + Math.abs(dy) > 8) g.moved = true;
+      if (ZM.s > 1) { ZM.x = g.px + dx; ZM.y = g.py + dy; applyZoom(); }
+    }
+  }, { passive: true });
+  mid.addEventListener("touchend", e => {
+    if (!g) return;
+    const was = g; if (e.touches.length === 0) g = null;
+    if (was.mode !== "one") return;
+    const t = e.changedTouches[0], dx = t.clientX - was.x0, dy = t.clientY - was.y0;
+    if (ZM.s === 1 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { stepFull(dx < 0 ? 1 : -1); return; }   // 왼쪽으로 밀면 다음
+    if (!was.moved) {                                    // 더블탭: 2.5배 ↔ 원래 크기
+      const now = Date.now();
+      if (now - lastTap < 300) { if (ZM.s > 1) resetZoom(); else { ZM.s = 2.5; applyZoom(); } lastTap = 0; } else lastTap = now;
+    }
+  }, { passive: true });
+  mid.addEventListener("wheel", e => { e.preventDefault(); zoomFull(e.deltaY < 0 ? 1.2 : 1 / 1.2); }, { passive: false });
+  let md = null;                                          // PC: 확대 중 마우스 드래그로 이동
+  mid.addEventListener("mousedown", e => { if (ZM.s > 1) md = { x: e.clientX, y: e.clientY, px: ZM.x, py: ZM.y }; });
+  window.addEventListener("mousemove", e => { if (md) { ZM.x = md.px + e.clientX - md.x; ZM.y = md.py + e.clientY - md.y; applyZoom(); } });
+  window.addEventListener("mouseup", () => { md = null; });
+  mid.addEventListener("dblclick", () => { if (ZM.s > 1) resetZoom(); else { ZM.s = 2.5; applyZoom(); } });
 })();
 document.addEventListener("keydown", e => {
   if (document.getElementById("photoFull").classList.contains("hidden")) return;
   if (e.key === "ArrowLeft") stepFull(-1);
   else if (e.key === "ArrowRight") stepFull(1);
   else if (e.key === "Escape") closeFull();
+  else if (e.key === "+" || e.key === "=") zoomFull(1.5);
+  else if (e.key === "-") zoomFull(1 / 1.5);
 });
 
 const DL_COUNT = {};
