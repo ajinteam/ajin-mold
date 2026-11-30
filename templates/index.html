@@ -150,6 +150,32 @@
     .lastby { white-space: nowrap; font-weight: 400; }
     .qrcard { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; background: #fff; }
     .qrcard .sbtns { margin-top: 6px; }
+    .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: #dc2626; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+    .badge { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: #dc2626; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+    #pv { display: none; }
+    #pv.show { display: block; position: fixed; inset: 0; z-index: 320; background: #cbd5e1; overflow: auto; }
+    .pvbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 12px; background: #0f172a; color: #fff; }
+    .pvbar button { flex: 0 0 auto; }
+    .pvbody { zoom: var(--z, 1); padding: 8px 0 24px; }
+    .lbl-page { width: 190mm; margin: 0 auto 12px; background: #fff; box-sizing: border-box; }
+    .lbl-vendor { height: 8mm; line-height: 8mm; font-size: 11pt; font-weight: 700; }
+    .lbl { width: 190mm; height: 25mm; display: grid; grid-template-columns: 36mm 40mm 1fr 20mm; border: .3mm solid #000; box-sizing: border-box; overflow: hidden; margin-top: -.3mm; }
+    .lbl > div { border-right: .3mm solid #000; display: flex; align-items: center; padding: 0 2mm; font-weight: 700; overflow: hidden; line-height: 1.15; }
+    .lbl > div:last-child { border-right: 0; justify-content: center; }
+    .lbl .l1 { background: #92d050; font-size: 16pt; flex-direction: column; align-items: flex-start; justify-content: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .lbl .l2 { font-size: 14pt; }
+    .lbl .l3 { font-size: 16pt; }
+    .lbl .l4 { font-size: 18pt; }
+    @media print {
+      html, body { background: #fff !important; }
+      body > *:not(#pv) { display: none !important; }
+      #pv.show { position: static; overflow: visible; background: none; }
+      .pvbar { display: none; }
+      .pvbody { zoom: 1 !important; padding: 0; }
+      .lbl-page { margin: 0; page-break-after: always; break-after: page; }
+      .lbl-page:last-child { page-break-after: auto; break-after: auto; }
+    }
+    @page { size: A4 portrait; margin: 10mm; }
     .btngrp { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
     .btngrp .mini { border-color: transparent; }
     tr.subrow > td { background: #f8fafc; padding: 6px 10px 10px 40px; }
@@ -295,6 +321,7 @@
   <div id="headerControls" class="row hidden" style="flex:0 0 auto;">
     <button data-tab="qr" class="qr-only" onclick="switchTab('qr')">QR스캔</button>
     <button data-tab="field" class="active" onclick="switchTab('field')">금형조회</button>
+    <button data-tab="export" onclick="switchTab('export')">내보내기<span id="basketBadge" class="badge hidden"></span></button>
     <button data-tab="pc" id="btnTabPc" onclick="switchTab('pc')">정보업로드</button>
     <button data-tab="master" id="btnTabMaster" class="hidden" onclick="switchTab('master')">마스터설정</button>
     <button onclick="logout()">로그아웃</button>
@@ -388,6 +415,10 @@
           <input id="bulkMemo" type="text" placeholder="이동/상태 메모" />
           <button class="primary" onclick="submitBulkMove()" style="flex:0 0 auto;">선택 금형 일괄 이동 저장</button>
         </div>
+        <div class="row" style="margin-top:8px;">
+          <button onclick="exportToBasket()" style="flex:0 0 auto;">📄 PDF 내보내기 (선택 금형 임시저장)</button>
+          <span class="muted small">모델명 순으로 임시저장 폴더에 쌓입니다 → 상단 [내보내기]에서 라벨/출고 문서 생성</span>
+        </div>
       </div>
       </div>
 
@@ -412,6 +443,30 @@
           </table>
         </div>
         <button id="btnMore" class="hidden" style="width:100%; margin-top:10px;" onclick="loadMolds(false)">더 불러오기</button>
+      </div>
+    </div>
+
+    <!-- 내보내기: 임시저장 폴더 -->
+    <div id="tabExport" class="hidden">
+      <div class="card">
+        <div class="row between">
+          <strong>임시저장 폴더 (<span id="basketCount">0</span>건)</strong>
+          <button class="mini" onclick="clearBasket()" style="flex:0 0 auto;">전체 저장 해제</button>
+        </div>
+        <div class="muted small" style="margin:6px 0 8px;">금형조회에서 금형을 선택하고 [PDF 내보내기]를 누르면 여기에 계속 추가됩니다. 모델명 오름차순으로 정렬되며, 필요 없는 금형은 [저장 해제]로 뺄 수 있습니다.</div>
+        <div class="btnrow">
+          <button class="primary" onclick="printLabels()">🏷 금형라벨 (PDF 인쇄/저장)</button>
+          <button class="primary" onclick="downloadOutbound()">📤 금형출고 (엑셀)</button>
+          <button onclick="toast('금형입고는 추후 추가될 예정입니다.')">📥 금형입고 (준비중)</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="tblwrap">
+          <table class="mt">
+            <thead><tr><th>No</th><th>모델명</th><th>모델명2</th><th>AJIN No</th><th>MOLD No</th><th>부품 설명 명세</th><th>현재 보관 위치</th><th>저장 해제</th></tr></thead>
+            <tbody id="basketBody"></tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -517,6 +572,7 @@
     <span style="display:flex; gap:6px;"><button class="pf-b" onclick="zoomFull(1/1.5)">－</button><button class="pf-b" onclick="zoomFull(1.5)">＋</button><button class="pf-b" onclick="resetZoom()">1:1</button></span>
     <span style="display:flex; gap:6px;"><button class="pf-b" onclick="downloadPhoto(FULL.id)">⬇ 저장</button><button class="pf-b" onclick="deletePhoto(FULL.id)">🗑 삭제</button></span></div>
 </div>
+<div id="pv"><div class="pvbar"><strong id="pvTitle">미리보기</strong><span style="display:flex; gap:8px;"><button class="primary" onclick="window.print()">🖨 인쇄 / PDF 저장</button><button onclick="closePreview()">닫기</button></span></div><div class="pvbody" id="pvBody"></div></div>
 <div id="busy" class="hidden"><div class="busybox"><div class="spin"></div><div id="busyText">처리 중입니다...</div></div></div>
 <div id="toast"></div>
 
@@ -588,7 +644,8 @@ function dropLayer(t) {               // 화면 안의 버튼으로 닫을 때 �
 window.addEventListener("popstate", () => {
   if (SKIP_POP > 0) { SKIP_POP--; return; }
   const t = LAYERS.pop();
-  if (t === "pfull") closeFull(true);
+  if (t === "pv") closePreview(true);
+  else if (t === "pfull") closeFull(true);
   else if (t === "modal") closeModal(true);
   else if (t === "scan") stopScanner(true);
   else if (t === "tab") switchTab("field", true);
@@ -672,6 +729,10 @@ async function initSession() {
   if (CURRENT_USER.role === "vendor") {
     document.getElementById("btnTabPc").remove();
     document.getElementById("tabPc")?.remove();
+    document.querySelector('button[data-tab="export"]')?.remove();
+    document.getElementById("tabExport")?.remove();
+  } else {
+    loadBasket();
   }
 
   await Promise.all([loadLocations(), loadModels()]);
@@ -682,7 +743,7 @@ async function initSession() {
 
 function switchTab(tab, fromPop) {
   if (tab === "master" && (!CURRENT_USER || CURRENT_USER.role !== "master")) return;
-  if (tab === "pc" && (!CURRENT_USER || CURRENT_USER.role === "vendor")) return;
+  if ((tab === "pc" || tab === "export") && (!CURRENT_USER || CURRENT_USER.role === "vendor")) return;
   if (tab === CURRENT_TAB && !fromPop) return;
 
   const changed = tab !== CURRENT_TAB;
@@ -711,12 +772,13 @@ function switchTab(tab, fromPop) {
     : "표의 ID를 누르면 선택/취소됩니다. 선택한 금형은 아진번호 단위로 한 번에 이동합니다.";
   renderQueue();
 
-  [["tabQr", "qr"], ["tabField", "field"], ["tabPc", "pc"], ["tabMaster", "master"]].forEach(([id, name]) => {
+  [["tabQr", "qr"], ["tabField", "field"], ["tabExport", "export"], ["tabPc", "pc"], ["tabMaster", "master"]].forEach(([id, name]) => {
     const el = document.getElementById(id);
     if (el) el.classList.toggle("hidden", tab !== name);
   });
   document.querySelectorAll("#headerControls button[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   if (tab === "pc") loadModels();
+  if (tab === "export") { renderBasket(); refreshBasket(); }
   if (tab === "qr" && !fromPop) openScanner();
 }
 
@@ -874,6 +936,7 @@ async function resetFilters() {
   toast("초기화했습니다.");
 }
 
+function fmtAjin(a) { const t = String(a == null ? "" : a).trim(); return !t ? "" : (t.includes("#") ? t : "#" + t); }
 function shortDt(t) { const d = new Date(t); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; }
 function lastByHtml(m) {
   const items = [["이동", m.moved_by, m.moved_at], ["사진", m.photo_by, m.photo_at], ["메모", m.memo_by, m.memo_at]].filter(x => x[1]);
@@ -892,7 +955,7 @@ function moldRowHtml(m) {
     <td class="idc" data-label="ID" onclick="toggleQueue(${m.id})" title="눌러서 선택/취소"><span class="idbox"></span><span class="idn">${m.id}</span></td>
     <td data-label="모델명">${esc(m.model_name)}</td>
     <td data-label="모델명2">${esc(m.model_name2)}</td>
-    <td data-label="AJIN No">#${esc(m.ajin_no)}</td>
+    <td data-label="AJIN No">${esc(fmtAjin(m.ajin_no))}</td>
     <td data-label="D.W No">${esc(m.dw_no)}</td>
     <td data-label="MOLD No">${esc(m.mold_no)}</td>
     <td data-label="부품 설명">${esc(m.part_description)}${m.part_count > 1 ? ` <span class="pill">+하위 ${m.part_count - 1}</span>` : ""}</td>
@@ -919,7 +982,7 @@ function subRowHtml(m) {
   const rep = (lbl, v) => `<td class="rep" data-label="${lbl}">${v}</td>`;
   return ps.slice(1).map(p => `<tr class="sr">
     <td class="rep"></td>
-    ${rep("모델명", esc(m.model_name))}${rep("모델명2", esc(m.model_name2))}${rep("AJIN No", "#" + esc(m.ajin_no))}
+    ${rep("모델명", esc(m.model_name))}${rep("모델명2", esc(m.model_name2))}${rep("AJIN No", esc(fmtAjin(m.ajin_no)))}
     <td data-label="D.W No">${esc(p.dw_no)}</td>
     <td data-label="MOLD No">${esc(p.mold_no)}</td>
     <td data-label="부품 설명">${esc(p.part_description)}</td>
@@ -978,7 +1041,7 @@ function renderMoldTable() {
 // ---------- 선택(ID) / 이동 ----------
 function qrCardHtml(m) {
   return `<div class="qrcard">
-    <div class="row between"><strong>#${esc(m.ajin_no)} · ${esc(m.model_name)}</strong>
+    <div class="row between"><strong>${esc(fmtAjin(m.ajin_no))} · ${esc(m.model_name)}</strong>
       <button class="mini" onclick="removeQueue(${m.id})" style="flex:0 0 auto;">✕ 해제</button></div>
     <div class="small muted">MOLD ${esc(m.mold_no)} · ${esc(m.current_warehouse || "-")}</div>
     <div class="small">${esc(m.part_description)}</div>
@@ -1100,7 +1163,7 @@ function setModalBody(html) {
 }
 
 function moldHead(m) {
-  return `<div class="mh"><strong>#${esc(m.ajin_no)}</strong> · ${esc(m.model_name)} <span class="muted">${esc(m.model_name2)}</span><br>
+  return `<div class="mh"><strong>${esc(fmtAjin(m.ajin_no))}</strong> · ${esc(m.model_name)} <span class="muted">${esc(m.model_name2)}</span><br>
     <span class="muted">MOLD ${esc(m.mold_no)} · D.W ${esc(m.dw_no || "-")} · ${esc(m.current_warehouse || "-")}</span><br>${esc(m.part_description)}</div>`;
 }
 
@@ -1510,6 +1573,126 @@ async function saveMemo() {
   if (MEMO_ID === id) setModalBody(moldHead(d.mold) + memoHtml(d));
 }
 
+// ---------- 내보내기: 임시저장 폴더 / 금형라벨(PDF) / 금형출고(엑셀) ----------
+let BASKET = [];               // 임시저장된 금형 (이 브라우저에 저장, 계정별)
+const BASKET_MAX = 300;
+function basketKey() { return "moldBasket_" + (CURRENT_USER ? CURRENT_USER.id : "x"); }
+function natKey(v) { return String(v == null ? "" : v).split(/(\d+)/).map(t => /^\d+$/.test(t) ? t.padStart(8, "0") : t.toLowerCase()).join(""); }
+function sortBasket() {
+  BASKET.sort((a, b) => natKey(a.model_name).localeCompare(natKey(b.model_name)) || (a.sort_order || 0) - (b.sort_order || 0) || natKey(a.ajin_no).localeCompare(natKey(b.ajin_no)));
+}
+function loadBasket() {
+  try { BASKET = JSON.parse(localStorage.getItem(basketKey()) || "[]") || []; } catch (e) { BASKET = []; }
+  sortBasket(); updateBasketBadge();
+}
+function saveBasket() { try { localStorage.setItem(basketKey(), JSON.stringify(BASKET)); } catch (e) {} updateBasketBadge(); }
+function updateBasketBadge() {
+  const b = document.getElementById("basketBadge");
+  if (!b) return;
+  b.textContent = BASKET.length; b.classList.toggle("hidden", !BASKET.length);
+}
+const BASKET_FIELDS = ["id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "sort_order"];
+
+function exportToBasket() {
+  if (!QUEUE.length) return alert("내보낼 금형을 먼저 선택하세요. (표의 ID를 누르면 선택됩니다)");
+  const have = new Set(BASKET.map(x => x.id));
+  const fresh = QUEUE.filter(m => !have.has(m.id));
+  if (BASKET.length + fresh.length > BASKET_MAX) return alert(`임시저장 폴더에는 최대 ${BASKET_MAX}건까지 담을 수 있습니다. (현재 ${BASKET.length}건)`);
+  fresh.forEach(m => { const o = {}; BASKET_FIELDS.forEach(k => o[k] = m[k]); BASKET.push(o); });
+  sortBasket(); saveBasket();
+  toast(`임시저장 ${fresh.length}건 추가${QUEUE.length - fresh.length ? ` (이미 저장된 ${QUEUE.length - fresh.length}건 제외)` : ""} · 폴더 합계 ${BASKET.length}건 (모델명 순)`);
+  clearQueue(true);
+}
+
+function renderBasket() {
+  const body = document.getElementById("basketBody");
+  if (!body) return;
+  document.getElementById("basketCount").textContent = BASKET.length;
+  body.innerHTML = BASKET.length ? BASKET.map((m, i) => `<tr>
+      <td data-label="No">${i + 1}</td><td data-label="모델명">${esc(m.model_name)}</td><td data-label="모델명2">${esc(m.model_name2)}</td>
+      <td data-label="AJIN No">${esc(fmtAjin(m.ajin_no))}</td><td data-label="MOLD No">${esc(m.mold_no)}</td>
+      <td data-label="부품 설명">${esc(m.part_description)}</td><td data-label="보관위치">${esc(m.current_warehouse)}</td>
+      <td><button class="mini" onclick="removeFromBasket(${m.id})">저장 해제</button></td></tr>`).join("")
+    : '<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">임시저장된 금형이 없습니다. 금형조회에서 선택 후 [PDF 내보내기]를 눌러 담으세요.</td></tr>';
+}
+function removeFromBasket(id) { BASKET = BASKET.filter(x => x.id !== id); saveBasket(); renderBasket(); }
+function clearBasket() {
+  if (!BASKET.length) return;
+  if (!confirm(`임시저장된 ${BASKET.length}건을 모두 저장 해제할까요?`)) return;
+  BASKET = []; saveBasket(); renderBasket();
+}
+
+// 서버에서 최신 정보(현재 보관위치, 부품 수량, 무게) 확인. 삭제된 금형은 폴더에서 자동 제외
+let BASKET_DATA = {};
+async function refreshBasket() {
+  if (!BASKET.length) { BASKET_DATA = {}; return; }
+  try {
+    const res = await fetch("/api/export/data", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id) }) });
+    const data = await safeJson(res);
+    if (!res.ok) return;
+    const map = {}; (data.items || []).forEach(x => map[x.id] = x);
+    BASKET_DATA = map;
+    BASKET = BASKET.filter(x => map[x.id]).map(x => ({ ...x, ...map[x.id] }));
+    sortBasket(); saveBasket(); renderBasket();
+  } catch (e) {}
+}
+
+// 금형라벨: A4 세로, 라벨 1장 = 가로 190mm × 세로 25mm, 업체(보관위치)별로 페이지 구분
+async function printLabels() {
+  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  await refreshBasket();
+  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  const groups = {};
+  BASKET.forEach(m => { const v = (m.current_warehouse || "").trim() || "(보관위치 미지정)"; (groups[v] = groups[v] || []).push(m); });
+  const PER_PAGE = 10;
+  let html = "";
+  Object.keys(groups).sort((a, b) => a.localeCompare(b, "ko")).forEach(v => {
+    const list = groups[v];
+    const pages = Math.ceil(list.length / PER_PAGE);
+    for (let p = 0; p < pages; p++) {
+      html += `<div class="lbl-page"><div class="lbl-vendor">${esc(v)} · ${list.length}건${pages > 1 ? ` (${p + 1}/${pages})` : ""}</div>` +
+        list.slice(p * PER_PAGE, (p + 1) * PER_PAGE).map(m => {
+          const part = String(m.part_description || "");
+          const fs = part.length > 34 ? "10pt" : part.length > 22 ? "12pt" : "";
+          return `<div class="lbl"><div class="l1"><span>${esc(m.model_name)}</span><span>${esc(fmtAjin(m.ajin_no))}</span></div>
+            <div class="l2">${esc(m.mold_no)}</div><div class="l3" ${fs ? `style="font-size:${fs}"` : ""}>${esc(part)}</div><div class="l4">${esc(m.qty)}</div></div>`;
+        }).join("") + "</div>";
+    }
+  });
+  openPreview("금형라벨 미리보기 (A4 · 190×25mm · 업체별)", html);
+}
+
+function openPreview(title, html) {
+  document.getElementById("pvTitle").textContent = title;
+  document.getElementById("pvBody").innerHTML = html;
+  const pv = document.getElementById("pv");
+  pv.style.setProperty("--z", Math.min(1, (window.innerWidth - 16) / 718).toFixed(3));
+  pv.classList.add("show");
+  pv.scrollTop = 0;
+  if (!LAYERS.includes("pv")) pushLayer("pv");
+}
+function closePreview(fromPop) {
+  if (!fromPop) dropLayer("pv");
+  document.getElementById("pv").classList.remove("show");
+  document.getElementById("pvBody").innerHTML = "";
+}
+
+// 금형출고: 입출고 요청서 / 승인서 / 보고서 엑셀 (시트별 별도 페이지)
+async function downloadOutbound() {
+  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id) }) });
+  if (!res.ok) { const d = await safeJson(res); return alert(d.detail || "엑셀 생성 실패"); }
+  const blob = await res.blob();
+  const t = new Date(), pad = n => String(n).padStart(2, "0");
+  const name = `금형출고_${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}.xlsx`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+  toast("다운로드: " + name);
+}
+
 function cameraHelpMessage(e) {
   const ua = navigator.userAgent || "";
   const inApp = /KAKAOTALK|NAVER|Line\/|FBAN|FBAV|Instagram|DaumApps/i.test(ua);
@@ -1572,8 +1755,10 @@ async function findMoldByLabel(lb) {
   const data = await safeJson(res);
   if (!res.ok) return { error: data.detail || "조회 실패" };
   const n = s => String(s || "").trim().toUpperCase();
-  const same = (data.items || []).filter(x => n(x.model_name) === n(lb.model) && n(x.ajin_no) === n(lb.ajin));
-  if (!same.length) return { error: `등록되지 않았거나 권한이 없는 금형입니다 (${lb.model} #${lb.ajin})` };
+  const a2 = s => String(s || "").replace(/[#\s]/g, "").toUpperCase();
+  const toks = s => String(s || "").toUpperCase().split(/[\s#]+/).filter(Boolean);
+  const same = (data.items || []).filter(x => n(x.model_name) === n(lb.model) && (a2(x.ajin_no) === a2(lb.ajin) || toks(x.ajin_no).includes(a2(lb.ajin))));
+  if (!same.length) return { error: `등록되지 않았거나 권한이 없는 금형입니다 (${lb.model} ${fmtAjin(lb.ajin)})` };
   const hit = same.find(x => n(x.mold_no) === n(lb.mold));
   if (!hit) return { error: `토미 번호가 다릅니다 (QR ${lb.mold} / 등록 ${same[0].mold_no})` };
   return { mold: hit };
@@ -1601,11 +1786,11 @@ async function handleScannedQr(text, force) {
   if (navigator.vibrate) navigator.vibrate(60);
 
   if (QUEUE.some(x => x.id === target.id)) {
-    toast(`이미 선택됨: ${target.model_name} #${target.ajin_no}`);
+    toast(`이미 선택됨: ${target.model_name} ${fmtAjin(target.ajin_no)}`);
   } else {
     QUEUE.push(target);
     renderQueue();
-    toast(`선택: ${target.model_name} #${target.ajin_no} (${QUEUE.length}건)`);
+    toast(`선택: ${target.model_name} ${fmtAjin(target.ajin_no)} (${QUEUE.length}건)`);
   }
 }
 

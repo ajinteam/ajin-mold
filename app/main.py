@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from app.excel_parser import parse_mold_workbook
+from app.exporter import build_outbound_workbook, sort_items, weight_of
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 from supabase import Client, create_client
@@ -197,6 +198,10 @@ class BulkMoveRequest(BaseModel):
     to_warehouse: str
     core_status: Optional[str] = None
     memo: str = ""
+
+
+class ExportRequest(BaseModel):
+    ids: List[int]
 
 
 class MemoUpdateRequest(BaseModel):
@@ -806,6 +811,46 @@ def search_molds(
     rows = res.data or []
     total = res.count if getattr(res, "count", None) is not None else len(rows)
     return {"items": rows, "total": total, "offset": offset}
+
+
+def _export_items(ids: List[int], user: Dict[str, Any]) -> List[Dict[str, Any]]:
+    ids = sorted({int(i) for i in ids})[:300]
+    if not ids:
+        raise HTTPException(status_code=400, detail="내보낼 금형이 없습니다.")
+    q = supabase.table("molds").select(
+        "id, model_name, model_name2, ajin_no, mold_no, dw_no, part_description, current_warehouse, details, sort_order"
+    ).in_("id", ids)
+    if user.get("role") == "vendor":
+        q = q.eq("current_warehouse", (user.get("assigned_location") or "").strip())
+    molds = q.execute().data or []
+    if not molds:
+        raise HTTPException(status_code=404, detail="내보낼 금형을 찾을 수 없습니다.")
+    qty: Dict[int, str] = {}
+    for r in (supabase.table("mold_parts").select("mold_id, line_no, qty").in_("mold_id", [m["id"] for m in molds]).eq("line_no", 1).execute().data or []):
+        qty[r["mold_id"]] = r.get("qty") or ""
+    for m in molds:
+        m["qty"] = qty.get(m["id"], "")
+        m["weight"] = weight_of(m.get("details"))
+    return sort_items(molds)
+
+
+@app.post("/api/export/data")
+def export_data(payload: ExportRequest, user: Dict[str, Any] = Depends(get_current_user)):
+    """금형 라벨/출고 문서용 데이터 (무게, 부품 수량 포함)"""
+    items = _export_items(payload.ids, user)
+    return {"items": [{k: m.get(k) for k in ("id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "qty", "weight", "sort_order")} for m in items]}
+
+
+@app.post("/api/export/outbound-xlsx")
+def export_outbound_xlsx(payload: ExportRequest, user: Dict[str, Any] = Depends(get_current_user)):
+    """금형 출고: 요청서 / 승인서 / 보고서 (시트별 별도 페이지) 엑셀"""
+    items = _export_items(payload.ids, user)
+    data = build_outbound_workbook(items)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/molds/parts")
