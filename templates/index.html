@@ -133,6 +133,17 @@
     .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .bar .grow { flex: 1 1 200px; min-width: 0; }
     .bar > button { flex: 0 0 auto; }
+    .sumgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 8px; }
+    table.sumt { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .sumt th, .sumt td { border: 1px solid #dbe3ee; padding: 5px 8px; }
+    .sumt th { background: #e8eef6; text-align: center; }
+    .sumt td.n { text-align: center; font-variant-numeric: tabular-nums; }
+    .sumt tr.vh td { background: #f1f5f9; font-weight: 700; }
+    .sumt tr.tot td { background: #e8eef6; font-weight: 700; }
+    .sumt .core { color: #b45309; }
+    .kpis { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+    .kpi { border: 1px solid #dbe3ee; border-radius: 10px; padding: 6px 12px; background: #f8fafc; font-size: 12px; color: var(--muted); }
+    .kpi b { display: block; font-size: 18px; color: var(--text); }
     details.help { margin-top: 8px; font-size: 12px; color: var(--muted); }
     details.help summary { cursor: pointer; }
     .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 4px; }
@@ -183,9 +194,21 @@
       #pv.show { position: static; overflow: visible; background: none; }
       .pvbar { display: none; }
       .pvbody { zoom: 1 !important; padding: 0; }
+      .rp-page { margin: 0; }
       .lbl-page { margin: 0; page-break-after: always; break-after: page; }
       .lbl-page:last-child { page-break-after: auto; break-after: auto; }
     }
+    .rp-page { width: 190mm; margin: 0 auto 12px; background: #fff; box-sizing: border-box; padding: 4mm 0; font-family: "Malgun Gothic", Arial, sans-serif; font-size: 9pt; color: #000; }
+    .rp-page h1 { font-size: 15pt; margin: 0 0 1mm; }
+    .rp-page h2 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
+    .rp-page table { width: 100%; border-collapse: collapse; }
+    .rp-page th, .rp-page td { border: .25mm solid #000; padding: .8mm 1.4mm; text-align: left; }
+    .rp-page th { background: #eee; text-align: center; font-size: 8.5pt; }
+    .rp-page td.c { text-align: center; }
+    .rp-page tr { page-break-inside: avoid; }
+    .rp-page thead { display: table-header-group; }
+    .rp-page tr.sub td { background: #f1f1f1; font-weight: 700; }
+    .rp-sum { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6mm; align-items: start; }
     @page { size: A4 portrait; margin: 10mm; }
     .btngrp { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
     .btngrp .mini { border-color: transparent; }
@@ -383,6 +406,7 @@
           <button class="mini" onclick="clearQueue()" style="flex:0 0 auto;">전체 선택 해제</button>
         </div>
         <div id="qrList"></div>
+        <details class="help"><summary>도움말</summary>[카메라 시작]으로 QR을 계속 스캔하면 금형이 자동 선택되어 쌓입니다. 아래에서 이동할 위치를 고르고 [이동 저장]을 누르세요. 사진정보에서 사진 확인·추가가 가능합니다.</details>
       </div>
     </div>
 
@@ -419,6 +443,24 @@
         <details class="help"><summary>검색 도움말</summary>모델을 선택하지 않으면 전체 모델에서 검색합니다. 아진·토미·도번·제품은 하위 품목까지 함께 찾습니다.</details>
       </div>
 
+      <!-- 조회 요약 / 내보내기 -->
+      <div id="sumCard" class="card hidden">
+        <details open>
+          <summary style="cursor:pointer; font-weight:700;">조회 요약 · 내보내기 <span class="muted small" id="sumTitle"></span></summary>
+          <div class="kpis" id="sumKpis"></div>
+          <div class="sumgrid">
+            <div><div class="small muted" style="margin-bottom:4px;">모델1별</div><div id="sumModel"></div></div>
+            <div><div class="small muted" style="margin-bottom:4px;">업체(보관위치)별</div><div id="sumLoc"></div></div>
+          </div>
+          <div class="bar" style="margin-top:12px;">
+            <select id="rpScope" class="grow" title="저장/인쇄 범위"></select>
+            <button class="primary" onclick="printReport()">조회 PDF 인쇄 / 저장</button>
+            <button class="primary" onclick="downloadReport()">조회 엑셀 저장</button>
+          </div>
+          <details class="help"><summary>도움말</summary>코어는 아진번호에 '-'가 있는 항목입니다(예: #1-1). 범위를 [전체 / 업체별 / 모델별]로 골라 PDF(인쇄 창에서 'PDF로 저장')와 엑셀로 내보낼 수 있습니다. 요약은 페이지와 상관없이 조회된 전체 건수 기준입니다.</details>
+        </details>
+      </div>
+
       <div id="moveSlotField">
       <div id="scanQueueCard" class="card">
         <div class="row between">
@@ -434,6 +476,7 @@
           <button class="primary" onclick="submitBulkMove()">이동 저장</button>
           <button onclick="exportToBasket()">내보내기에 담기</button>
         </div>
+        <details class="help"><summary>도움말</summary>표의 ID를 눌러 선택하면 아진번호 단위로 한 번에 이동됩니다. [내보내기에 담기]는 선택 금형을 내보내기 탭의 임시저장 폴더(모델명 순)에 쌓습니다.</details>
       </div>
       </div>
 
@@ -495,6 +538,7 @@
           <button class="primary" onclick="downloadOutbound()">금형출고 엑셀</button>
           <label class="small" style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="optWeight" checked style="width:auto; margin:0;"> 무게 포함</label>
         </div>
+        <details class="help"><summary>도움말</summary>범위를 [전체]로 하면 라벨이 업체 구분 없이 A4에 이어서 인쇄되고, 업체/모델을 고르면 그 금형만 인쇄·저장됩니다. 인쇄 창에서 대상을 'PDF로 저장'으로 고르면 PDF가 됩니다. 보관위치를 바꾸면 출고 엑셀의 이동처에 반영되고, [최종저장] 때 실제 금형 이동이 실행됩니다.</details>
       </div>
       <div class="card">
         <div class="tblwrap">
@@ -553,10 +597,12 @@
           <button class="primary" onclick="createLocation()" style="flex:0 0 auto;">위치/업체 추가</button>
         </div>
         <div id="locList" style="margin-top:10px; font-size:13px;"></div>
+        <details class="help"><summary>도움말</summary>외부 보관업체나 사내 창고를 추가하면 이동할 위치 목록에 나타납니다.</details>
       </div>
 
       <div class="card">
         <h3 style="margin-top:0;">사용자 / 외부업체 로그인 계정 추가</h3>
+        <details class="help" style="margin:-4px 0 10px;"><summary>도움말</summary>업체 담당자 계정은 지정한 보관위치의 금형만 볼 수 있습니다. 이니셜은 변경 기록(최종 변경자)에 표시됩니다.</details>
         <div class="row" style="margin-bottom:8px;">
           <input id="newUsername" type="text" autocomplete="off" placeholder="로그인 아이디" />
           <input id="newPassword" type="password" autocomplete="new-password" placeholder="초기 비밀번호" />
@@ -786,6 +832,7 @@ function switchTab(tab, fromPop) {
   stopScanner(true);
   if (changed) {                      // 창이 바뀌면 선택된 금형 해제
     QUEUE = [];
+    if (CURRENT_TAB === "export") resetExportView();   // 내보내기 창을 떠나면 화면을 새로고침 상태로
   }
   if (!fromPop) {
     const scanning = LAYERS[LAYERS.length - 1] === "scan";
@@ -954,6 +1001,109 @@ async function loadMolds(reset = true, useSaved = false) {
   LIST.offset = CURRENT_MOLDS.length;
   LIST.loaded = true;
   renderMoldTable();
+  if (reset) loadReport();
+}
+
+// ===== 조회 요약 / 내보내기 (조회된 전체 기준) =====
+let REPORT = { items: [], loaded: false };
+let REPORT_SEQ = 0;
+const NO_LOC = "(보관위치 미지정)";
+const isCore = a => String(a == null ? "" : a).includes("-");
+const rLoc = m => String(m.current_warehouse || "").trim() || NO_LOC;
+const rModel = m => String(m.model_name || "").trim() || "(모델 없음)";
+const natCmp = (a, b) => String(a).localeCompare(String(b), "ko", { numeric: true });
+
+async function loadReport() {
+  const seq = ++REPORT_SEQ;
+  try {
+    const res = await fetch("/api/molds/report?" + LIST.params, { headers: { "Authorization": "Bearer " + TOKEN } });
+    const data = await safeJson(res);
+    if (seq !== REPORT_SEQ || !res.ok) return;
+    REPORT = { items: data.items || [], loaded: true };
+  } catch (e) { return; }
+  renderSummary();
+}
+
+function summarize(items) {
+  const byModel = {}, byLoc = {};
+  items.forEach(m => {
+    const i = isCore(m.ajin_no) ? 1 : 0, md = rModel(m), lc = rLoc(m);
+    (byModel[md] = byModel[md] || [0, 0])[i]++;
+    ((byLoc[lc] = byLoc[lc] || {})[md] = byLoc[lc][md] || [0, 0])[i]++;
+  });
+  return { byModel, byLoc };
+}
+
+function sumTables(items) {
+  const { byModel, byLoc } = summarize(items);
+  let tm = 0, tc = 0;
+  const mrows = Object.keys(byModel).sort(natCmp).map(k => { const [a, b] = byModel[k]; tm += a; tc += b; return `<tr><td>${esc(k)}</td><td class="n">${a}</td><td class="n core">${b}</td><td class="n"><b>${a + b}</b></td></tr>`; }).join("");
+  const modelT = `<table class="sumt"><thead><tr><th>모델1</th><th>금형</th><th>코어</th><th>합계</th></tr></thead><tbody>${mrows}<tr class="tot"><td>합계</td><td class="n">${tm}</td><td class="n core">${tc}</td><td class="n">${tm + tc}</td></tr></tbody></table>`;
+  const lrows = Object.keys(byLoc).sort(natCmp).map(l => {
+    let sm = 0, sc = 0;
+    const inner = Object.keys(byLoc[l]).sort(natCmp).map(k => { const [a, b] = byLoc[l][k]; sm += a; sc += b; return `<tr><td>&nbsp;&nbsp;${esc(k)}</td><td class="n">${a}</td><td class="n core">${b}</td><td class="n">${a + b}</td></tr>`; }).join("");
+    return `<tr class="vh"><td>${esc(l)}</td><td class="n">${sm}</td><td class="n core">${sc}</td><td class="n">${sm + sc}</td></tr>` + inner;
+  }).join("");
+  const locT = `<table class="sumt"><thead><tr><th>업체 / 모델1</th><th>금형</th><th>코어</th><th>합계</th></tr></thead><tbody>${lrows}</tbody></table>`;
+  return { modelT, locT, tm, tc };
+}
+
+function renderSummary() {
+  const card = document.getElementById("sumCard");
+  if (!REPORT.loaded || !REPORT.items.length) { card.classList.add("hidden"); return; }
+  card.classList.remove("hidden");
+  const { modelT, locT, tm, tc } = sumTables(REPORT.items);
+  document.getElementById("sumModel").innerHTML = modelT;
+  document.getElementById("sumLoc").innerHTML = locT;
+  document.getElementById("sumKpis").innerHTML = `<div class="kpi">조회<b>${tm + tc}</b></div><div class="kpi">금형<b>${tm}</b></div><div class="kpi">코어<b class="core" style="color:#b45309">${tc}</b></div>`;
+  document.getElementById("sumTitle").textContent = `· ${tm + tc}건`;
+  const sel = document.getElementById("rpScope"), prev = sel.value || "all";
+  const locs = {}, models = {};
+  REPORT.items.forEach(m => { locs[rLoc(m)] = (locs[rLoc(m)] || 0) + 1; models[rModel(m)] = (models[rModel(m)] || 0) + 1; });
+  const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`;
+  sel.innerHTML = opt("all", `전체 (${REPORT.items.length}건)`) +
+    `<optgroup label="업체별 (보관위치)">${Object.keys(locs).sort(natCmp).map(k => opt("loc:" + k, `${k} (${locs[k]}건)`)).join("")}</optgroup>` +
+    `<optgroup label="모델1별">${Object.keys(models).sort(natCmp).map(k => opt("model:" + k, `${k} (${models[k]}건)`)).join("")}</optgroup>`;
+  sel.value = [...sel.options].some(o => o.value === prev) ? prev : "all";
+}
+
+function rpScope() {
+  const v = document.getElementById("rpScope").value || "all";
+  if (v.startsWith("loc:")) return { key: v, name: v.slice(4), items: REPORT.items.filter(m => rLoc(m) === v.slice(4)), body: { scope_loc: v.slice(4) } };
+  if (v.startsWith("model:")) return { key: v, name: v.slice(6), items: REPORT.items.filter(m => rModel(m) === v.slice(6)), body: { scope_model: v.slice(6) } };
+  return { key: "all", name: "전체", items: REPORT.items.slice(), body: {} };
+}
+
+function printReport() {
+  if (!REPORT.items.length) return alert("조회된 금형이 없습니다.");
+  const sc = rpScope();
+  if (!sc.items.length) return alert("선택한 범위에 금형이 없습니다.");
+  const { modelT, locT, tm, tc } = sumTables(sc.items);
+  const d = new Date(), pad = n => String(n).padStart(2, "0");
+  const rows = sc.items.map((m, i) => `<tr><td class="c">${i + 1}</td><td>${esc(m.model_name)}</td><td class="c">${esc(fmtAjin(m.ajin_no))}</td><td class="c">${isCore(m.ajin_no) ? "코어" : "금형"}</td><td>${esc(m.mold_no)}</td><td>${esc(m.dw_no)}</td><td>${esc(m.part_description)}</td><td>${esc(rLoc(m))}</td><td class="c">${esc(m.core_status)}</td></tr>`).join("");
+  const html = `<div class="rp-page"><h1>금형 조회 결과 · ${esc(sc.name)}</h1>
+    <div style="font-size:8.5pt;">${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} · 총 ${tm + tc}건 (금형 ${tm} · 코어 ${tc})</div>
+    <div class="rp-sum"><div><h2>모델1별</h2>${modelT}</div><div><h2>업체(보관위치)별</h2>${locT}</div></div>
+    <h2>목록</h2>
+    <table><thead><tr><th>No</th><th>모델명1</th><th>AJIN No</th><th>구분</th><th>MOLD No</th><th>D.W No</th><th>부품 설명 명세</th><th>보관위치</th><th>상태</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  openPreview(`조회 결과 · ${sc.name} ${sc.items.length}건 (A4)`, html);
+}
+
+async function downloadReport() {
+  if (!REPORT.items.length) return alert("조회된 금형이 없습니다.");
+  const sc = rpScope();
+  if (!sc.items.length) return alert("선택한 범위에 금형이 없습니다.");
+  const q = new URLSearchParams(LIST.params);
+  const body = { model: q.getAll("model"), ajin: q.get("ajin") || "", mold: q.get("mold") || "", dw: q.get("dw") || "", part: q.get("part") || "", warehouse: q.get("warehouse") || "", ...sc.body };
+  const res = await fetch("/api/molds/report-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify(body) });
+  if (!res.ok) { const d = await safeJson(res); return alert(d.detail || "엑셀 생성 실패"); }
+  const blob = await res.blob();
+  const t = new Date(), pad = n => String(n).padStart(2, "0");
+  const name = `금형조회_${sc.key === "all" ? "" : sc.name.replace(/[\\/:*?"<>|]/g, "-") + "_"}${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}.xlsx`;
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+  toast("다운로드: " + name);
 }
 
 async function resetFilters() {
@@ -966,6 +1116,7 @@ async function resetFilters() {
   Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
   Object.keys(PARTS_CACHE).forEach(k => delete PARTS_CACHE[k]);
   LOAD_SEQ++;
+  REPORT_SEQ++; REPORT = { items: [], loaded: false }; renderSummary();
   CURRENT_MOLDS = [];
   LIST = { offset: 0, total: 0, params: "", loaded: false };
   await Promise.all([loadLocations(), loadModels()]);   // 모델/보관위치 목록도 다시 불러옴
@@ -1798,6 +1949,12 @@ async function deleteFile(id) {
   refreshFiles();
 }
 
+function resetExportView() {
+  document.getElementById("filesPanel").classList.add("hidden");
+  const sc = document.getElementById("outScope"); if (sc) sc.value = "all";
+  const pv = document.getElementById("pv"); if (pv.classList.contains("show")) closePreview(true);
+}
+
 function newWork() {
   if (BASKET.length && !confirm("현재 작업 목록을 비우고 새로고침할까요? (저장된 파일은 그대로 유지됩니다)")) return;
   BASKET = []; CUR_FILE = null; saveBasket(); renderBasket();
@@ -1825,7 +1982,10 @@ async function printLabels() {
   const items = scopedItems();
   if (!items.length) return alert("선택한 범위에 금형이 없습니다.");
   const groups = {};
-  items.forEach(m => { (groups[locOf(m)] = groups[locOf(m)] || []).push(m); });
+  const whole = document.getElementById("outScope").value === "all";   // 전체: 업체 구분 없이 A4에 이어서
+  if (whole) {
+    groups["전체"] = items.slice().sort((a, b) => locOf(a).localeCompare(locOf(b), "ko") || 0);   // 같은 업체끼리 붙고, 기존(모델명) 순서 유지
+  } else items.forEach(m => { (groups[locOf(m)] = groups[locOf(m)] || []).push(m); });
   const PER_PAGE = 15;
   let html = "";
   Object.keys(groups).sort((a, b) => a.localeCompare(b, "ko")).forEach(v => {

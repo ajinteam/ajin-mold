@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from app.excel_parser import parse_mold_workbook
-from app.exporter import build_outbound_workbook, sort_items, weight_of
+from app.exporter import NO_LOC, build_outbound_workbook, build_query_workbook, sort_items, weight_of
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 from supabase import Client, create_client
@@ -774,31 +774,21 @@ def list_models(user: Dict[str, Any] = Depends(get_current_user)):
     return result
 
 
-@app.get("/api/molds")
-def search_molds(
-    model: List[str] = Query(default=[]),
-    ajin: str = Query(default=""),
-    mold: str = Query(default=""),
-    dw: str = Query(default=""),
-    part: str = Query(default=""),
-    warehouse: str = Query(default=""),
-    q: str = Query(default=""),
-    limit: int = Query(default=100, ge=1, le=300),
-    offset: int = Query(default=0, ge=0),
-    user: Dict[str, Any] = Depends(get_current_user),
-):
-    query = supabase.table("molds").select(_list_cols(), count="exact")
+def _mold_query(cols: str, user: Dict[str, Any], models: List[str], ajin: str = "", mold: str = "",
+                dw: str = "", part: str = "", warehouse: str = "", q: str = "", count: bool = False):
+    """금형 조회 공통 필터 (목록 / 조회결과 내보내기에서 함께 사용). 외부업체인데 보관위치가 없으면 None"""
+    query = supabase.table("molds").select(cols, count="exact") if count else supabase.table("molds").select(cols)
 
     # 외부업체 계정은 자사 보관위치 금형만 열람
     if user.get("role") == "vendor":
         assigned = (user.get("assigned_location") or "").strip()
         if not assigned:
-            return {"items": [], "total": 0, "offset": offset}
+            return None
         query = query.eq("current_warehouse", assigned)
     elif warehouse.strip():
         query = query.eq("current_warehouse", warehouse.strip())
 
-    models = [m.strip() for m in model if m and m.strip()]
+    models = [m.strip() for m in models if m and m.strip()]
     if models:
         query = query.in_("model_name", models)
 
@@ -819,11 +809,97 @@ def search_molds(
         query = query.or_(
             ",".join(f"{c}.ilike.{pat}" for c in ("ajin_no", "mold_no", "dw_no", "part_description", "s_mold", "s_dw", "s_part"))
         )
+    return query
+
+
+@app.get("/api/molds")
+def search_molds(
+    model: List[str] = Query(default=[]),
+    ajin: str = Query(default=""),
+    mold: str = Query(default=""),
+    dw: str = Query(default=""),
+    part: str = Query(default=""),
+    warehouse: str = Query(default=""),
+    q: str = Query(default=""),
+    limit: int = Query(default=100, ge=1, le=300),
+    offset: int = Query(default=0, ge=0),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    query = _mold_query(_list_cols(), user, model, ajin, mold, dw, part, warehouse, q, count=True)
+    if query is None:
+        return {"items": [], "total": 0, "offset": offset}
 
     res = query.order("id").range(offset, offset + limit - 1).execute()
     rows = res.data or []
     total = res.count if getattr(res, "count", None) is not None else len(rows)
     return {"items": rows, "total": total, "offset": offset}
+
+
+REPORT_COLS = "id, model_name, model_name2, ajin_no, mold_no, dw_no, part_description, current_warehouse, core_status, sort_order"
+
+
+class QueryReportRequest(BaseModel):
+    model: List[str] = []
+    ajin: str = ""
+    mold: str = ""
+    dw: str = ""
+    part: str = ""
+    warehouse: str = ""
+    scope_loc: str = ""      # 업체(보관위치)별 보기: 이 보관위치만
+    scope_model: str = ""    # 모델1별 보기: 이 모델만
+
+
+def _report_rows(p: QueryReportRequest, user: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """조회 조건에 맞는 금형 전체 (페이지 제한 없이) + 범위(업체/모델) 적용"""
+    query = _mold_query(REPORT_COLS, user, p.model, p.ajin, p.mold, p.dw, p.part, p.warehouse)
+    if query is None:
+        return []
+    rows: List[Dict[str, Any]] = []
+    step = 1000
+    for start in range(0, 20000, step):
+        chunk = query.order("id").range(start, start + step - 1).execute().data or []
+        rows.extend(chunk)
+        if len(chunk) < step:
+            break
+    if p.scope_loc:
+        loc = p.scope_loc.strip()
+        rows = [r for r in rows if ((r.get("current_warehouse") or "").strip() or NO_LOC) == loc]
+    if p.scope_model:
+        rows = [r for r in rows if (r.get("model_name") or "") == p.scope_model.strip()]
+    return sort_items(rows)
+
+
+@app.get("/api/molds/report")
+def molds_report(
+    model: List[str] = Query(default=[]),
+    ajin: str = Query(default=""),
+    mold: str = Query(default=""),
+    dw: str = Query(default=""),
+    part: str = Query(default=""),
+    warehouse: str = Query(default=""),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    """조회 결과 전체 (요약 / PDF 인쇄용) - 페이지 제한 없음"""
+    rows = _report_rows(QueryReportRequest(model=model, ajin=ajin, mold=mold, dw=dw, part=part, warehouse=warehouse), user)
+    return {"items": [{k: r.get(k) for k in REPORT_COLS.split(", ")} for r in rows], "total": len(rows)}
+
+
+@app.post("/api/molds/report-xlsx")
+def molds_report_xlsx(payload: QueryReportRequest, user: Dict[str, Any] = Depends(get_current_user)):
+    """조회 결과 엑셀 (요약 시트 + 목록 시트)"""
+    rows = _report_rows(payload, user)
+    if not rows:
+        raise HTTPException(status_code=404, detail="내보낼 금형이 없습니다.")
+    scope = "전체"
+    if payload.scope_loc:
+        scope = "업체: " + payload.scope_loc
+    elif payload.scope_model:
+        scope = "모델: " + payload.scope_model
+    return Response(
+        content=build_query_workbook(rows, scope),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _export_items(ids: List[int], user: Dict[str, Any]) -> List[Dict[str, Any]]:

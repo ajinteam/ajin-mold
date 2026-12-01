@@ -225,3 +225,94 @@ def build_outbound_workbook(items: List[Dict[str, Any]], hide_weight: bool = Fal
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ---------------- 조회 결과 엑셀 (요약 + 목록) ----------------
+NO_LOC = "(보관위치 미지정)"
+
+
+def is_core(ajin: Any) -> bool:
+    """아진번호에 '-' 가 있으면 코어 (예: #1-1), 없으면 금형 (예: #1)"""
+    return "-" in str(ajin or "")
+
+
+def summarize(rows: List[Dict[str, Any]]):
+    """모델1별 / 업체별(모델1별) 금형·코어 수량 집계"""
+    by_model: Dict[str, List[int]] = {}
+    by_loc: Dict[str, Dict[str, List[int]]] = {}
+    for r in rows:
+        mdl = str(r.get("model_name") or "").strip() or "(모델 없음)"
+        loc = str(r.get("current_warehouse") or "").strip() or NO_LOC
+        i = 1 if is_core(r.get("ajin_no")) else 0
+        by_model.setdefault(mdl, [0, 0])[i] += 1
+        by_loc.setdefault(loc, {}).setdefault(mdl, [0, 0])[i] += 1
+    return by_model, by_loc
+
+
+def build_query_workbook(rows: List[Dict[str, Any]], scope: str = "전체") -> bytes:
+    by_model, by_loc = summarize(rows)
+    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "요약"
+    _cell(ws, "A1", f"금형 조회 요약 · {scope}", size=14, bold=True)
+    _cell(ws, "A2", f"조회 {len(rows)}건 · {now}", size=9)
+
+    r = 4
+    _cell(ws, f"A{r}", "모델1별", size=11, bold=True)
+    r += 1
+    for c, h in zip("ABCD", ["모델1", "금형", "코어", "합계"]):
+        _cell(ws, f"{c}{r}", h, bold=True, align="center", border=True, fill=GRAY)
+    r += 1
+    tm = tc = 0
+    for mdl in sorted(by_model, key=natural_key):
+        m, c = by_model[mdl]
+        tm += m; tc += c
+        for col, v, al in zip("ABCD", [mdl, m, c, m + c], ["left", "center", "center", "center"]):
+            _cell(ws, f"{col}{r}", v, align=al, border=True)
+        r += 1
+    for col, v in zip("ABCD", ["합계", tm, tc, tm + tc]):
+        _cell(ws, f"{col}{r}", v, bold=True, align="center", border=True, fill=GRAY)
+
+    r += 3
+    _cell(ws, f"A{r}", "업체(보관위치)별", size=11, bold=True)
+    r += 1
+    for c, h in zip("ABCDE", ["업체", "모델1", "금형", "코어", "합계"]):
+        _cell(ws, f"{c}{r}", h, bold=True, align="center", border=True, fill=GRAY)
+    r += 1
+    for loc in sorted(by_loc):
+        sm = sc = 0
+        for mdl in sorted(by_loc[loc], key=natural_key):
+            m, c = by_loc[loc][mdl]
+            sm += m; sc += c
+            for col, v, al in zip("ABCDE", [loc, mdl, m, c, m + c], ["left", "left", "center", "center", "center"]):
+                _cell(ws, f"{col}{r}", v, align=al, border=True)
+            r += 1
+        for col, v in zip("ABCDE", [loc + " 소계", "", sm, sc, sm + sc]):
+            _cell(ws, f"{col}{r}", v, bold=True, align="center" if col != "A" else "left", border=True, fill=GRAY)
+        r += 1
+    for col, w in zip("ABCDE", [26, 18, 10, 10, 10]):
+        ws.column_dimensions[col].width = w
+
+    ls = wb.create_sheet("목록")
+    heads = ["No", "모델명1", "모델명2", "AJIN No", "구분", "MOLD No", "D.W No", "부품 설명 명세", "보관위치", "금형/코어 상태"]
+    for i, h in enumerate(heads):
+        _cell(ls, f"{chr(65 + i)}1", h, bold=True, align="center", border=True, fill=GRAY)
+    for n, row in enumerate(rows, start=1):
+        vals = [n, row.get("model_name"), row.get("model_name2"), fmt_ajin(row.get("ajin_no")),
+                "코어" if is_core(row.get("ajin_no")) else "금형", row.get("mold_no"), row.get("dw_no"),
+                row.get("part_description"), (row.get("current_warehouse") or "").strip() or NO_LOC, row.get("core_status")]
+        for i, v in enumerate(vals):
+            _cell(ls, f"{chr(65 + i)}{n + 1}", v, align="center" if i in (0, 3, 4) else "left", border=True)
+    for col, w in zip("ABCDEFGHIJ", [6, 14, 22, 10, 7, 14, 16, 34, 16, 14]):
+        ls.column_dimensions[col].width = w
+    ls.freeze_panes = "A2"
+    ls.page_setup.orientation = "landscape"
+    ls.page_setup.fitToWidth = 1
+    ls.page_setup.fitToHeight = 0
+    ls.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ls.print_title_rows = "1:1"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
