@@ -66,9 +66,9 @@
       cursor: pointer;
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 10px 14px;
+      padding: 8px 14px;
       font-size: 14px;
-      font-weight: 600;
+      font-weight: 500;
       background: #fff;
       color: var(--text);
     }
@@ -128,7 +128,13 @@
     .between { justify-content: space-between; }
     .small { font-size: 12px; }
     .btnrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .btnrow > button { flex: 1 1 120px; }
+    .btnrow > button { flex: 0 0 auto; }
+    .btnrow.end { justify-content: flex-end; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .bar .grow { flex: 1 1 200px; min-width: 0; }
+    .bar > button { flex: 0 0 auto; }
+    details.help { margin-top: 8px; font-size: 12px; color: var(--muted); }
+    details.help summary { cursor: pointer; }
     .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 4px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; max-height: 170px; overflow: auto; }
     button.mchip { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 0; padding: 7px 12px; border-radius: 12px; text-align: left; }
@@ -171,25 +177,14 @@
     .lbl .l3 { font-size: 15pt; }
     .lbl .l4 { font-size: 17pt; }
     .lbl { line-height: 1.1; }
-    .ob-page { width: 190mm; margin: 0 auto 12px; background: #fff; box-sizing: border-box; padding: 4mm 0; font-family: "Malgun Gothic", Arial, sans-serif; font-size: 9pt; color: #000; }
-    .ob-page h1 { font-size: 17pt; margin: 2mm 0 3mm; }
-    .ob-page table { width: 100%; border-collapse: collapse; }
-    .ob-page th, .ob-page td { border: .25mm solid #000; padding: 1mm 1.5mm; text-align: left; }
-    .ob-page th { background: #eee; text-align: center; font-size: 8pt; }
-    .ob-page td.c { text-align: center; }
-    .ob-page td.r { text-align: right; }
-    .ob-page tr { page-break-inside: avoid; }
-    .ob-page thead { display: table-header-group; }
-    .ob-sign { text-align: right; margin-top: 8mm; line-height: 1.6; }
-    .ob-doc p { margin: 9mm 0 0 14mm; font-size: 12pt; }
     @media print {
       html, body { background: #fff !important; }
       body > *:not(#pv) { display: none !important; }
       #pv.show { position: static; overflow: visible; background: none; }
       .pvbar { display: none; }
       .pvbody { zoom: 1 !important; padding: 0; }
-      .lbl-page, .ob-page { margin: 0; page-break-after: always; break-after: page; }
-      .lbl-page:last-child, .ob-page:last-child { page-break-after: auto; break-after: auto; }
+      .lbl-page { margin: 0; page-break-after: always; break-after: page; }
+      .lbl-page:last-child { page-break-after: auto; break-after: auto; }
     }
     @page { size: A4 portrait; margin: 10mm; }
     .btngrp { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
@@ -302,6 +297,11 @@
       .big-actions { grid-template-columns: 1fr; gap: 8px; }
       .row > * { flex: 1 1 100%; }
       .row > button { flex: 1 1 100% !important; }
+      .row.between > button.mini { flex: 0 0 auto !important; width: auto; min-height: 36px; }
+      .btnrow { display: grid; grid-template-columns: 1fr 1fr; }
+      .btnrow > button { width: 100%; }
+      .bar > button, .bar .grow { flex: 1 1 100%; }
+      .filters { grid-template-columns: 1fr; }
       #headerControls { width: 100%; }
       #headerControls { gap: 4px; flex-wrap: nowrap; } #headerControls > button { flex: 1 1 0 !important; min-height: 38px; font-size: 12px; padding: 6px 2px; white-space: nowrap; } header { padding: 8px 10px; }
       .badge { display: inline-block; margin-top: 4px; font-size: 12px; }
@@ -413,10 +413,10 @@
           <select id="filterLoc"><option value="">전체 보관위치</option></select>
         </div>
         <div class="btnrow">
-          <button class="primary" onclick="loadMolds(true)">🔍 조회</button>
-          <button onclick="resetFilters()">🔄 초기화</button>
+          <button class="primary" onclick="loadMolds(true)">조회</button>
+          <button onclick="resetFilters()">새로고침</button>
         </div>
-        <div class="muted small" style="margin-top:6px;">모델을 선택하지 않고 조회하면 전체 모델에서 검색합니다. 아진·토미·도번·제품은 하위 품목까지 함께 찾습니다.</div>
+        <details class="help"><summary>검색 도움말</summary>모델을 선택하지 않으면 전체 모델에서 검색합니다. 아진·토미·도번·제품은 하위 품목까지 함께 찾습니다.</details>
       </div>
 
       <div id="moveSlotField">
@@ -424,16 +424,15 @@
         <div class="row between">
           <strong>선택된 금형 (<span id="queueCount">0</span>건) · 기록자: <span class="actorLabel"></span></strong>
         </div>
-        <div class="muted small" id="queueHint" style="margin:6px 0 8px;">표의 ID를 누르면 선택/취소됩니다. 선택한 금형은 아진번호 단위로 한 번에 이동합니다.</div>
-        <div class="row">
+        <div class="muted small" id="queueHint" style="margin:6px 0 8px;">표의 ID를 누르면 선택/취소됩니다.</div>
+        <div class="filters">
           <select id="bulkTargetLoc"></select>
           <input id="bulkStatus" type="text" value="정상" placeholder="상태 (예: 정상, 수리요청)" />
           <input id="bulkMemo" type="text" placeholder="이동/상태 메모" />
-          <button class="primary" onclick="submitBulkMove()" style="flex:0 0 auto;">선택 금형 일괄 이동 저장</button>
         </div>
-        <div class="row" style="margin-top:8px;">
-          <button onclick="exportToBasket()" style="flex:0 0 auto;">📄 PDF 내보내기 (선택 금형 임시저장)</button>
-          <span class="muted small">모델명 순으로 임시저장 폴더에 쌓입니다 → 상단 [내보내기]에서 라벨/출고 문서 생성</span>
+        <div class="btnrow">
+          <button class="primary" onclick="submitBulkMove()">이동 저장</button>
+          <button onclick="exportToBasket()">내보내기에 담기</button>
         </div>
       </div>
       </div>
@@ -469,11 +468,11 @@
           <strong id="fileTitle">저장 안 된 작업</strong>
           <span class="muted small" id="fileMeta" style="flex:0 0 auto;"></span>
         </div>
-        <div class="btnrow" style="margin-top:8px;">
-          <button id="btnSaveTemp" onclick="saveTemp()">💾 임시저장 (파일 이름 입력)</button>
-          <button id="btnSaveFinal" class="primary" onclick="saveFinal()">✅ 최종저장 (금형 이동 실행)</button>
-          <button onclick="toggleFiles()">📂 저장된 파일 불러오기</button>
-          <button onclick="newWork()">🆕 새로 시작</button>
+        <div class="btnrow">
+          <button id="btnSaveTemp" onclick="saveTemp()">임시저장</button>
+          <button id="btnSaveFinal" class="primary" onclick="saveFinal()">최종저장</button>
+          <button onclick="toggleFiles()">불러오기</button>
+          <button onclick="newWork()">새로고침</button>
         </div>
         <div id="filesPanel" class="hidden" style="margin-top:10px;">
           <div class="tblwrap"><table class="mt">
@@ -485,20 +484,16 @@
       <div class="card">
         <div class="row between">
           <strong>임시저장 폴더 (<span id="basketCount">0</span>건)</strong>
-          <button class="mini" onclick="clearBasket()" style="flex:0 0 auto;">전체 저장 해제</button>
+          <button class="mini" onclick="clearBasket()" style="flex:0 0 auto;">전체 해제</button>
         </div>
-        <div class="muted small" style="margin:6px 0 8px;">금형조회에서 금형을 선택하고 [PDF 내보내기]를 누르면 여기에 계속 추가됩니다. 모델명 오름차순으로 정렬되며, 필요 없는 금형은 [저장 해제]로 뺄 수 있습니다.</div>
-        <div class="row" style="margin-bottom:8px; align-items:center;">
-          <label class="small" style="flex:0 0 auto;"><b>출력 범위</b></label>
-          <select id="outScope" style="max-width:360px;"></select>
-          <span class="muted small" id="outScopeInfo" style="flex:0 0 auto;"></span>
+        <div class="bar" style="margin:8px 0;">
+          <select id="outScope" class="grow" title="출력 범위"></select>
+          <span class="muted small" id="outScopeInfo"></span>
         </div>
-        <div class="btnrow">
-          <button class="primary" onclick="printLabels()">🏷 금형라벨 인쇄 / PDF 저장</button>
-          <button class="primary" onclick="printOutbound()">🖨 금형출고 인쇄 / PDF 저장</button>
-          <button class="primary" onclick="downloadOutbound()">📤 금형출고 엑셀 저장</button>
-          <label class="small" style="display:flex; align-items:center; gap:6px; flex:0 0 auto;"><input type="checkbox" id="optWeight" checked style="width:auto; margin:0;"> 금형 무게 포함</label>
-          <button onclick="toast('금형입고는 추후 추가될 예정입니다.')">📥 금형입고 (준비중)</button>
+        <div class="bar">
+          <button class="primary" onclick="printLabels()">금형라벨 인쇄 / PDF</button>
+          <button class="primary" onclick="downloadOutbound()">금형출고 엑셀</button>
+          <label class="small" style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="optWeight" checked style="width:auto; margin:0;"> 무게 포함</label>
         </div>
       </div>
       <div class="card">
@@ -520,12 +515,12 @@
           <button id="btnUpload" class="primary" onclick="uploadExcel()" style="flex:0 0 auto;">엑셀 업로드</button>
         </div>
         <pre id="uploadResult" class="result hidden"></pre>
-        <ul class="rules small muted">
+        <details class="help"><summary>업로드 규칙 보기</summary><ul class="rules small muted">
           <li>제목 줄 <b>#TYPE : CPH-302( 10 Series OHANE-PASSENGER CAR)</b> → 모델명 = <b>CPH-302</b>, 모델명2 = 괄호 안 내용</li>
           <li>AJIN 번호가 있는 줄 1개 = 금형(코어) 1개 · 번호가 빈 아래 줄은 바로 위 금형의 <b>하위 품목</b>으로 저장</li>
           <li>E~P열은 <b>상세정보</b>, TOOL LOCATION은 보관 위치로 저장 (합계 줄과 아래 비고는 제외)</li>
           <li>같은 모델을 다시 올리면 갱신되고, 이미 이동한 위치·상태·메모·사진은 그대로 유지됩니다. (.xlsx만 가능)</li>
-        </ul>
+        </ul></details>
       </div>
       <div class="card">
         <div class="row between">
@@ -542,7 +537,7 @@
         <div class="row" style="justify-content:space-between;">
           <h3 style="margin:0;">설정</h3>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button onclick="resetSettings()">🔄 새로고침 (입력 초기화)</button>
+            <button onclick="resetSettings()">새로고침</button>
           </div>
         </div>
       </div>
@@ -976,7 +971,7 @@ async function resetFilters() {
   await Promise.all([loadLocations(), loadModels()]);   // 모델/보관위치 목록도 다시 불러옴
   if (CURRENT_USER && CURRENT_USER.role === "vendor") await loadMolds(true);
   else renderMoldTable();
-  toast("초기화했습니다.");
+  toast("새로고침했습니다.");
 }
 
 function fmtAjin(a) { const t = String(a == null ? "" : a).trim(); return !t ? "" : (t.includes("#") ? t : "#" + t); }
@@ -1640,7 +1635,7 @@ function updateBasketBadge() {
 const BASKET_FIELDS = ["id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "sort_order", "dest"];
 
 function exportToBasket() {
-  if (isFinal()) return alert("최종 저장된 파일을 보고 있습니다. [새로 시작]을 누른 뒤 금형을 담아 주세요.");
+  if (isFinal()) return alert("최종 저장된 파일을 보고 있습니다. [새로고침]을 누른 뒤 금형을 담아 주세요.");
   if (!QUEUE.length) return alert("내보낼 금형을 먼저 선택하세요. (표의 ID를 누르면 선택됩니다)");
   const have = new Set(BASKET.map(x => x.id));
   const fresh = QUEUE.filter(m => !have.has(m.id));
@@ -1675,7 +1670,7 @@ function refreshScopeOptions() {
   BASKET.forEach(m => { locs[locOf(m)] = (locs[locOf(m)] || 0) + 1; models[m.model_name] = (models[m.model_name] || 0) + 1; });
   const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`;
   sel.innerHTML = opt("all", `전체 (${BASKET.length}건)`) +
-    `<optgroup label="보관위치별">${Object.keys(locs).sort((a, b) => a.localeCompare(b, "ko")).map(k => opt("loc:" + k, `${k} (${locs[k]}건)`)).join("")}</optgroup>` +
+    `<optgroup label="업체별 (보관위치)">${Object.keys(locs).sort((a, b) => a.localeCompare(b, "ko")).map(k => opt("loc:" + k, `${k} (${locs[k]}건)`)).join("")}</optgroup>` +
     `<optgroup label="모델별">${Object.keys(models).sort().map(k => opt("model:" + k, `${k} (${models[k]}건)`)).join("")}</optgroup>`;
   sel.value = [...sel.options].some(o => o.value === prev) ? prev : "all";
 }
@@ -1804,7 +1799,7 @@ async function deleteFile(id) {
 }
 
 function newWork() {
-  if (BASKET.length && !confirm("현재 작업 목록을 비우고 새로 시작할까요? (저장된 파일은 그대로 유지됩니다)")) return;
+  if (BASKET.length && !confirm("현재 작업 목록을 비우고 새로고침할까요? (저장된 파일은 그대로 유지됩니다)")) return;
   BASKET = []; CUR_FILE = null; saveBasket(); renderBasket();
 }
 
@@ -1862,42 +1857,6 @@ function closePreview(fromPop) {
   if (!fromPop) dropLayer("pv");
   document.getElementById("pv").classList.remove("show");
   document.getElementById("pvBody").innerHTML = "";
-}
-
-// 금형출고 인쇄/PDF: 요청서 · 승인서 · 보고서 · 보고서(반납용) 4페이지
-async function printOutbound() {
-  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
-  await refreshBasket();
-  const items = scopedItems();
-  if (!items.length) return alert("선택한 범위에 금형이 없습니다.");
-  const showW = document.getElementById("optWeight").checked;
-  const d = new Date(), M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const pad = n => String(n).padStart(2, "0");
-  const dEn = `${M[d.getMonth()]} ${pad(d.getDate())},${d.getFullYear()}`, dSl = `${d.getFullYear()} /${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
-  let prev = null, total = 0;
-  const rows = items.map((m, i) => {
-    const w = Number(m.weight); if (!isNaN(w) && m.weight !== "" && m.weight != null) total += w;
-    const show = m.model_name !== prev; prev = m.model_name;
-    return `<tr><td class="c">${i + 1}</td><td><b>${show ? esc(m.model_name) : ""}</b></td><td class="c">${esc(fmtAjin(m.ajin_no))}</td><td>${esc(m.mold_no)}</td><td>${esc(m.part_description)}</td>
-      <td></td><td></td><td class="c">搬出</td><td></td><td></td><td class="c">${esc(m.dest || m.current_warehouse)}</td>${showW ? `<td class="r">${esc(m.weight)}</td>` : ""}</tr>`;
-  }).join("");
-  const by = {}; items.forEach(m => { const k = locOf(m); by[k] = (by[k] || 0) + 1; });
-  const doc = (title, to, lines, dateTxt, org, kr, en) => `<div class="ob-page ob-doc"><h1 style="margin-top:20mm;">${title}</h1><b style="font-size:12pt;text-decoration:underline;">${to}</b>
-    ${lines.map(l => `<p>${l}</p>`).join("")}
-    <div class="ob-sign" style="margin-top:25mm;">${dateTxt}<br><b>${org}</b><br>${kr ? kr + "<br>" : ""}${en}</div></div>`;
-  const html = `<div class="ob-page"><h1>金型　入庫・出庫　要請書 <span style="float:right;font-size:9pt;font-weight:400;">${dEn}</span></h1>
-    <div style="margin-bottom:2mm;"><b style="font-size:11pt;">TO: TOMYTEC</b> <span style="float:right;">倉庫 区分: <b>出庫</b></span></div>
-    <table><thead><tr><th>主型</th><th>MODEL Name<br>CPH #</th><th>AJIN<br>Mold #</th><th>TOMYTEC<br>Mold #</th><th>PART</th><th>モデル<br>コード</th><th>Ref<br>No.</th><th>搬出<br>搬入</th><th>入出庫<br>希望日</th><th>用途</th><th>移動處</th>${showW ? "<th>무게(kg)</th>" : ""}</tr></thead>
-    <tbody>${rows}</tbody>${showW ? `<tfoot><tr><td colspan="11" class="r"><b>합계</b></td><td class="r"><b>${total}</b></td></tr></tfoot>` : ""}</table>
-    <p style="font-size:8pt;margin:3mm 0;">※金型数が多い時は、行を追加してご使用下さい。</p>
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;">
-      <table style="width:70mm;"><thead><tr><th>업체</th><th>금형</th><th>CORE BOX #</th></tr></thead><tbody>${Object.keys(by).sort((a, b) => a.localeCompare(b, "ko")).map(k => `<tr><td class="c">${esc(k)}</td><td class="c">${by[k]}</td><td></td></tr>`).join("")}
-      <tr><td class="c"><b>합계</b></td><td class="c"><b>${items.length}</b></td><td></td></tr></tbody></table>
-      <div class="ob-sign" style="margin:0;">Date: ${dSl}<br><br><b>AJIN Precision MFG.</b><br>조 무 연<br>CHO MOO YEUN</div></div></div>` +
-    doc("金型入出庫承認書", "TO: AJIN PRECISION MFG.", ["上記金型の移送を承認いたします。", "移送に関する日時等は、別途　Orient Shipping　担当者とご相談下さい。"], `Date: ${d.getFullYear()}/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/`, "TOMYTEC", "", "Masanori Yamazaki") +
-    doc("金型入出庫報告書", "TO: TOMYTEC", ["上記金型の移送を　　　年　月　日　完了いたしました。"], "Date:", "AJIN Precision MFG.", "조 무 연", "CHO MOO YEUN") +
-    doc("金型入出庫報告書　（返却用）", "TO: TOMYTEC", ["上記金型の返却を　　　　年　　月　　日　完了いたしました。"], "Date:", "AJIN Precision MFG.", "조 무 연", "CHO MOO YEUN");
-  openPreview(`금형출고 미리보기 · ${scopeName()} ${items.length}건 (A4 · 요청서/승인서/보고서/반납용)`, html);
 }
 
 // 금형출고: 입출고 요청서 / 승인서 / 보고서 엑셀 (시트별 별도 페이지)
@@ -2306,7 +2265,7 @@ async function resetSettings() {
   closeModal();
   await loadLocations();
   await loadAdminData();
-  toast("새로고침 완료 · 입력 내용이 초기화되었습니다.");
+  toast("새로고침했습니다.");
 }
 
 function escapeHtml(str) {
