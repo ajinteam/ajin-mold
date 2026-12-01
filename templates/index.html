@@ -163,21 +163,33 @@
     .pvbody { zoom: var(--z, 1); padding: 8px 0 24px; }
     .lbl-page { width: 190mm; margin: 0 auto 12px; background: #fff; box-sizing: border-box; }
     .lbl-vendor { height: 8mm; line-height: 8mm; font-size: 11pt; font-weight: 700; }
-    .lbl { width: 190mm; height: 25mm; display: grid; grid-template-columns: 36mm 40mm 1fr 20mm; border: .3mm solid #000; box-sizing: border-box; overflow: hidden; margin-top: -.3mm; }
+    .lbl { width: 190mm; height: 17mm; display: grid; grid-template-columns: 36mm 40mm 1fr 20mm; border: .3mm solid #000; box-sizing: border-box; overflow: hidden; margin-top: -.3mm; }
     .lbl > div { border-right: .3mm solid #000; display: flex; align-items: center; padding: 0 2mm; font-weight: 700; overflow: hidden; line-height: 1.15; }
     .lbl > div:last-child { border-right: 0; justify-content: center; }
-    .lbl .l1 { font-size: 16pt; flex-direction: column; align-items: flex-start; justify-content: center; }
-    .lbl .l2 { font-size: 14pt; }
-    .lbl .l3 { font-size: 16pt; }
-    .lbl .l4 { font-size: 18pt; }
+    .lbl .l1 { font-size: 14pt; flex-direction: column; align-items: flex-start; justify-content: center; }
+    .lbl .l2 { font-size: 13pt; }
+    .lbl .l3 { font-size: 15pt; }
+    .lbl .l4 { font-size: 17pt; }
+    .lbl { line-height: 1.1; }
+    .ob-page { width: 190mm; margin: 0 auto 12px; background: #fff; box-sizing: border-box; padding: 4mm 0; font-family: "Malgun Gothic", Arial, sans-serif; font-size: 9pt; color: #000; }
+    .ob-page h1 { font-size: 17pt; margin: 2mm 0 3mm; }
+    .ob-page table { width: 100%; border-collapse: collapse; }
+    .ob-page th, .ob-page td { border: .25mm solid #000; padding: 1mm 1.5mm; text-align: left; }
+    .ob-page th { background: #eee; text-align: center; font-size: 8pt; }
+    .ob-page td.c { text-align: center; }
+    .ob-page td.r { text-align: right; }
+    .ob-page tr { page-break-inside: avoid; }
+    .ob-page thead { display: table-header-group; }
+    .ob-sign { text-align: right; margin-top: 8mm; line-height: 1.6; }
+    .ob-doc p { margin: 9mm 0 0 14mm; font-size: 12pt; }
     @media print {
       html, body { background: #fff !important; }
       body > *:not(#pv) { display: none !important; }
       #pv.show { position: static; overflow: visible; background: none; }
       .pvbar { display: none; }
       .pvbody { zoom: 1 !important; padding: 0; }
-      .lbl-page { margin: 0; page-break-after: always; break-after: page; }
-      .lbl-page:last-child { page-break-after: auto; break-after: auto; }
+      .lbl-page, .ob-page { margin: 0; page-break-after: always; break-after: page; }
+      .lbl-page:last-child, .ob-page:last-child { page-break-after: auto; break-after: auto; }
     }
     @page { size: A4 portrait; margin: 10mm; }
     .btngrp { display: inline-flex; gap: 4px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; }
@@ -476,9 +488,15 @@
           <button class="mini" onclick="clearBasket()" style="flex:0 0 auto;">전체 저장 해제</button>
         </div>
         <div class="muted small" style="margin:6px 0 8px;">금형조회에서 금형을 선택하고 [PDF 내보내기]를 누르면 여기에 계속 추가됩니다. 모델명 오름차순으로 정렬되며, 필요 없는 금형은 [저장 해제]로 뺄 수 있습니다.</div>
+        <div class="row" style="margin-bottom:8px; align-items:center;">
+          <label class="small" style="flex:0 0 auto;"><b>출력 범위</b></label>
+          <select id="outScope" style="max-width:360px;"></select>
+          <span class="muted small" id="outScopeInfo" style="flex:0 0 auto;"></span>
+        </div>
         <div class="btnrow">
-          <button class="primary" onclick="printLabels()">🏷 금형라벨 (PDF 인쇄/저장)</button>
-          <button class="primary" onclick="downloadOutbound()">📤 금형출고 (엑셀)</button>
+          <button class="primary" onclick="printLabels()">🏷 금형라벨 인쇄 / PDF 저장</button>
+          <button class="primary" onclick="printOutbound()">🖨 금형출고 인쇄 / PDF 저장</button>
+          <button class="primary" onclick="downloadOutbound()">📤 금형출고 엑셀 저장</button>
           <label class="small" style="display:flex; align-items:center; gap:6px; flex:0 0 auto;"><input type="checkbox" id="optWeight" checked style="width:auto; margin:0;"> 금형 무게 포함</label>
           <button onclick="toast('금형입고는 추후 추가될 예정입니다.')">📥 금형입고 (준비중)</button>
         </div>
@@ -1647,6 +1665,31 @@ function setDest(id, v) {
   saveBasket(); renderBasket();
 }
 
+// ---------- 출력 범위: 전체 / 보관위치별 / 모델별 ----------
+const locOf = m => (m.dest || m.current_warehouse || "").trim() || "(보관위치 미지정)";
+function refreshScopeOptions() {
+  const sel = document.getElementById("outScope");
+  if (!sel) return;
+  const prev = sel.value || "all";
+  const locs = {}, models = {};
+  BASKET.forEach(m => { locs[locOf(m)] = (locs[locOf(m)] || 0) + 1; models[m.model_name] = (models[m.model_name] || 0) + 1; });
+  const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`;
+  sel.innerHTML = opt("all", `전체 (${BASKET.length}건)`) +
+    `<optgroup label="보관위치별">${Object.keys(locs).sort((a, b) => a.localeCompare(b, "ko")).map(k => opt("loc:" + k, `${k} (${locs[k]}건)`)).join("")}</optgroup>` +
+    `<optgroup label="모델별">${Object.keys(models).sort().map(k => opt("model:" + k, `${k} (${models[k]}건)`)).join("")}</optgroup>`;
+  sel.value = [...sel.options].some(o => o.value === prev) ? prev : "all";
+}
+function scopedItems() {
+  const v = (document.getElementById("outScope") || { value: "all" }).value;
+  if (v.startsWith("loc:")) return BASKET.filter(m => locOf(m) === v.slice(4));
+  if (v.startsWith("model:")) return BASKET.filter(m => m.model_name === v.slice(6));
+  return BASKET.slice();
+}
+function scopeName() {
+  const v = document.getElementById("outScope").value;
+  return v === "all" ? "전체" : v.replace(/^(loc|model):/, "");
+}
+
 function renderFileBar() {
   const t = document.getElementById("fileTitle");
   if (!t) return;
@@ -1661,6 +1704,7 @@ function renderBasket() {
   if (!body) return;
   document.getElementById("basketCount").textContent = BASKET.length;
   renderFileBar();
+  refreshScopeOptions();
   const ro = isFinal();
   body.innerHTML = BASKET.length ? BASKET.map((m, i) => `<tr class="${m.dest && m.dest !== m.current_warehouse ? "dest-chg" : ""}">
       <td data-label="No">${i + 1}</td><td data-label="모델명">${esc(m.model_name)}</td><td data-label="모델명2">${esc(m.model_name2)}</td>
@@ -1783,10 +1827,11 @@ async function refreshBasket() {
 async function printLabels() {
   if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
   await refreshBasket();
-  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  const items = scopedItems();
+  if (!items.length) return alert("선택한 범위에 금형이 없습니다.");
   const groups = {};
-  BASKET.forEach(m => { const v = (m.dest || m.current_warehouse || "").trim() || "(보관위치 미지정)"; (groups[v] = groups[v] || []).push(m); });
-  const PER_PAGE = 10;
+  items.forEach(m => { (groups[locOf(m)] = groups[locOf(m)] || []).push(m); });
+  const PER_PAGE = 15;
   let html = "";
   Object.keys(groups).sort((a, b) => a.localeCompare(b, "ko")).forEach(v => {
     const list = groups[v];
@@ -1801,7 +1846,7 @@ async function printLabels() {
         }).join("") + "</div>";
     }
   });
-  openPreview("금형라벨 미리보기 (A4 · 190×25mm · 업체별)", html);
+  openPreview(`금형라벨 미리보기 · ${scopeName()} ${items.length}건 (A4 · 190×17mm)`, html);
 }
 
 function openPreview(title, html) {
@@ -1819,14 +1864,53 @@ function closePreview(fromPop) {
   document.getElementById("pvBody").innerHTML = "";
 }
 
+// 금형출고 인쇄/PDF: 요청서 · 승인서 · 보고서 · 보고서(반납용) 4페이지
+async function printOutbound() {
+  if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
+  await refreshBasket();
+  const items = scopedItems();
+  if (!items.length) return alert("선택한 범위에 금형이 없습니다.");
+  const showW = document.getElementById("optWeight").checked;
+  const d = new Date(), M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad = n => String(n).padStart(2, "0");
+  const dEn = `${M[d.getMonth()]} ${pad(d.getDate())},${d.getFullYear()}`, dSl = `${d.getFullYear()} /${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  let prev = null, total = 0;
+  const rows = items.map((m, i) => {
+    const w = Number(m.weight); if (!isNaN(w) && m.weight !== "" && m.weight != null) total += w;
+    const show = m.model_name !== prev; prev = m.model_name;
+    return `<tr><td class="c">${i + 1}</td><td><b>${show ? esc(m.model_name) : ""}</b></td><td class="c">${esc(fmtAjin(m.ajin_no))}</td><td>${esc(m.mold_no)}</td><td>${esc(m.part_description)}</td>
+      <td></td><td></td><td class="c">搬出</td><td></td><td></td><td class="c">${esc(m.dest || m.current_warehouse)}</td>${showW ? `<td class="r">${esc(m.weight)}</td>` : ""}</tr>`;
+  }).join("");
+  const by = {}; items.forEach(m => { const k = locOf(m); by[k] = (by[k] || 0) + 1; });
+  const doc = (title, to, lines, dateTxt, org, kr, en) => `<div class="ob-page ob-doc"><h1 style="margin-top:20mm;">${title}</h1><b style="font-size:12pt;text-decoration:underline;">${to}</b>
+    ${lines.map(l => `<p>${l}</p>`).join("")}
+    <div class="ob-sign" style="margin-top:25mm;">${dateTxt}<br><b>${org}</b><br>${kr ? kr + "<br>" : ""}${en}</div></div>`;
+  const html = `<div class="ob-page"><h1>金型　入庫・出庫　要請書 <span style="float:right;font-size:9pt;font-weight:400;">${dEn}</span></h1>
+    <div style="margin-bottom:2mm;"><b style="font-size:11pt;">TO: TOMYTEC</b> <span style="float:right;">倉庫 区分: <b>出庫</b></span></div>
+    <table><thead><tr><th>主型</th><th>MODEL Name<br>CPH #</th><th>AJIN<br>Mold #</th><th>TOMYTEC<br>Mold #</th><th>PART</th><th>モデル<br>コード</th><th>Ref<br>No.</th><th>搬出<br>搬入</th><th>入出庫<br>希望日</th><th>用途</th><th>移動處</th>${showW ? "<th>무게(kg)</th>" : ""}</tr></thead>
+    <tbody>${rows}</tbody>${showW ? `<tfoot><tr><td colspan="11" class="r"><b>합계</b></td><td class="r"><b>${total}</b></td></tr></tfoot>` : ""}</table>
+    <p style="font-size:8pt;margin:3mm 0;">※金型数が多い時は、行を追加してご使用下さい。</p>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8mm;">
+      <table style="width:70mm;"><thead><tr><th>업체</th><th>금형</th><th>CORE BOX #</th></tr></thead><tbody>${Object.keys(by).sort((a, b) => a.localeCompare(b, "ko")).map(k => `<tr><td class="c">${esc(k)}</td><td class="c">${by[k]}</td><td></td></tr>`).join("")}
+      <tr><td class="c"><b>합계</b></td><td class="c"><b>${items.length}</b></td><td></td></tr></tbody></table>
+      <div class="ob-sign" style="margin:0;">Date: ${dSl}<br><br><b>AJIN Precision MFG.</b><br>조 무 연<br>CHO MOO YEUN</div></div></div>` +
+    doc("金型入出庫承認書", "TO: AJIN PRECISION MFG.", ["上記金型の移送を承認いたします。", "移送に関する日時等は、別途　Orient Shipping　担当者とご相談下さい。"], `Date: ${d.getFullYear()}/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/`, "TOMYTEC", "", "Masanori Yamazaki") +
+    doc("金型入出庫報告書", "TO: TOMYTEC", ["上記金型の移送を　　　年　月　日　完了いたしました。"], "Date:", "AJIN Precision MFG.", "조 무 연", "CHO MOO YEUN") +
+    doc("金型入出庫報告書　（返却用）", "TO: TOMYTEC", ["上記金型の返却を　　　　年　　月　　日　完了いたしました。"], "Date:", "AJIN Precision MFG.", "조 무 연", "CHO MOO YEUN");
+  openPreview(`금형출고 미리보기 · ${scopeName()} ${items.length}건 (A4 · 요청서/승인서/보고서/반납용)`, html);
+}
+
 // 금형출고: 입출고 요청서 / 승인서 / 보고서 엑셀 (시트별 별도 페이지)
 async function downloadOutbound() {
   if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
-  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: BASKET.map(x => x.id), hide_weight: !document.getElementById("optWeight").checked, dests: Object.fromEntries(BASKET.filter(x => x.dest).map(x => [String(x.id), x.dest])) }) });
+  const items = scopedItems();
+  if (!items.length) return alert("선택한 범위에 금형이 없습니다.");
+  const res = await fetch("/api/export/outbound-xlsx", { method: "POST", headers: authHeaders(), body: JSON.stringify({ ids: items.map(x => x.id), hide_weight: !document.getElementById("optWeight").checked, dests: Object.fromEntries(items.filter(x => x.dest).map(x => [String(x.id), x.dest])) }) });
   if (!res.ok) { const d = await safeJson(res); return alert(d.detail || "엑셀 생성 실패"); }
   const blob = await res.blob();
   const t = new Date(), pad = n => String(n).padStart(2, "0");
-  const name = `금형출고_${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}.xlsx`;
+  const sc = scopeName();
+  const name = `금형출고_${sc === "전체" ? "" : sc.replace(/[\\/:*?"<>|]/g, "-") + "_"}${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}.xlsx`;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = name;
