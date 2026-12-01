@@ -884,6 +884,20 @@ def molds_report(
     return {"items": [{k: r.get(k) for k in REPORT_COLS.split(", ")} for r in rows], "total": len(rows)}
 
 
+def _parts_for(ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+    """금형별 하위 품목 줄 (엑셀용, 150개씩 나눠 조회)"""
+    out: Dict[int, List[Dict[str, Any]]] = {}
+    for i in range(0, len(ids), 150):
+        chunk = ids[i:i + 150]
+        rows = (
+            supabase.table("mold_parts").select("mold_id, line_no, dw_no, mold_no, part_description, qty")
+            .in_("mold_id", chunk).order("line_no").limit(5000).execute().data or []
+        )
+        for r in rows:
+            out.setdefault(r["mold_id"], []).append(r)
+    return out
+
+
 @app.post("/api/molds/report-xlsx")
 def molds_report_xlsx(payload: QueryReportRequest, user: Dict[str, Any] = Depends(get_current_user)):
     """조회 결과 엑셀 (요약 시트 + 목록 시트)"""
@@ -896,7 +910,7 @@ def molds_report_xlsx(payload: QueryReportRequest, user: Dict[str, Any] = Depend
     elif payload.scope_model:
         scope = "모델: " + payload.scope_model
     return Response(
-        content=build_query_workbook(rows, scope),
+        content=build_query_workbook(rows, scope, _parts_for([r["id"] for r in rows])),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Cache-Control": "no-store"},
     )
