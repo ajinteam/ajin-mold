@@ -316,19 +316,19 @@ def build_query_workbook(rows: List[Dict[str, Any]], scope: str = "전체", part
 
     # 하위 품목 시트: 금형(아진번호) 순서대로 품목 줄을 모두 나열
     ps = wb.create_sheet("하위품목")
-    ph = ["아진번호", "구분", "모델명1", "보관위치", "줄", "D.W No", "MOLD No", "부품 설명 명세", "수량"]
+    ph = ["구분", "아진번호", "모델명1", "D.W No", "MOLD No", "부품 설명 명세", "수량", "보관위치"]
     for i, h in enumerate(ph):
         _cell(ps, f"{chr(65 + i)}1", h, bold=True, align="center", border=True, fill=GRAY)
     pr = 2
     for row in rows:
         for p in parts.get(row.get("id"), []):
-            vals = [fmt_ajin(row.get("ajin_no")), "코어" if is_core(row.get("ajin_no")) else "금형", row.get("model_name"),
-                    (row.get("current_warehouse") or "").strip() or NO_LOC, p.get("line_no"), p.get("dw_no"), p.get("mold_no"),
-                    p.get("part_description"), p.get("qty")]
+            vals = ["코어" if is_core(row.get("ajin_no")) else "금형", fmt_ajin(row.get("ajin_no")), row.get("model_name"),
+                    p.get("dw_no"), p.get("mold_no"), p.get("part_description"), p.get("qty"),
+                    (row.get("current_warehouse") or "").strip() or NO_LOC]
             for i, v in enumerate(vals):
-                _cell(ps, f"{chr(65 + i)}{pr}", v, align="center" if i in (0, 1, 4, 8) else "left", border=True)
+                _cell(ps, f"{chr(65 + i)}{pr}", v, align="center" if i in (0, 1, 6) else "left", border=True)
             pr += 1
-    for col, w in zip("ABCDEFGHI", [10, 7, 14, 16, 6, 16, 16, 36, 8]):
+    for col, w in zip("ABCDEFGH", [7, 10, 14, 16, 16, 36, 8, 16]):
         ps.column_dimensions[col].width = w
     ps.freeze_panes = "A2"
     ps.page_setup.orientation = "landscape"

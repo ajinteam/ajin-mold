@@ -551,6 +551,28 @@ def _v3() -> bool:
     return _V3["ok"]
 
 
+_V5: Dict[str, Dict[str, Any]] = {"memo": {"ok": False, "t": 0.0}, "files": {"ok": False, "t": 0.0}}
+
+
+def _v5(kind: str) -> bool:
+    """v5 컬럼(메모 수정 이력 / 파일 휴지통)이 DB에 있는지 (30초 캐시)"""
+    st = _V5[kind]
+    if st["ok"]:
+        return True
+    if time.time() - st["t"] < 30:
+        return False
+    st["t"] = time.time()
+    try:
+        if kind == "memo":
+            supabase.table("mold_memos").select("prev_memo, prev_status, edited_by, edited_at").limit(1).execute()
+        else:
+            supabase.table("export_files").select("deleted_at, deleted_by").limit(1).execute()
+        st["ok"] = True
+    except Exception:
+        st["ok"] = False
+    return st["ok"]
+
+
 def _list_cols() -> str:
     return MOLD_LIST_COLS + (", " + V3_COLS if _v3() else "")
 
@@ -832,7 +854,31 @@ def search_molds(
     res = query.order("id").range(offset, offset + limit - 1).execute()
     rows = res.data or []
     total = res.count if getattr(res, "count", None) is not None else len(rows)
+    _attach_memo_edits(rows)
     return {"items": rows, "total": total, "offset": offset}
+
+
+def _attach_memo_edits(rows: List[Dict[str, Any]]) -> None:
+    """목록의 각 금형에 '가장 최근에 수정된 메모'의 이전/수정 내용, 수정자, 일시를 붙임 (호버 표시용)"""
+    ids = [r["id"] for r in rows if r.get("status_memo")]
+    if not ids or not _v5("memo"):
+        return
+    try:
+        found = (
+            supabase.table("mold_memos").select("mold_id, memo, core_status, prev_memo, prev_status, edited_by, edited_at")
+            .in_("mold_id", ids).neq("edited_by", "").limit(2000).execute().data or []
+        )
+        found.sort(key=lambda x: str(x.get("edited_at") or ""), reverse=True)
+    except Exception:
+        return
+    best: Dict[Any, Dict[str, Any]] = {}
+    for m in found:
+        if m.get("edited_by") and m["mold_id"] not in best:
+            best[m["mold_id"]] = m
+    for r in rows:
+        m = best.get(r["id"])
+        if m:
+            r["memo_edit"] = {k: m.get(k) for k in ("memo", "core_status", "prev_memo", "prev_status", "edited_by", "edited_at")}
 
 
 REPORT_COLS = "id, model_name, model_name2, ajin_no, mold_no, dw_no, part_description, current_warehouse, core_status, sort_order"
@@ -974,9 +1020,35 @@ def _files_guard(user: Dict[str, Any]) -> None:
         raise HTTPException(status_code=403, detail="업체 계정은 내보내기 기능을 사용할 수 없습니다.")
 
 
-def _file_or_404(file_id: int) -> Dict[str, Any]:
+TRASH_DAYS = 7
+
+
+def _purge_expired_trash() -> None:
+    """휴지통에 7일이 지난 파일을 영구 삭제 (목록을 열 때마다 확인)"""
+    if not _v5("files"):
+        return
+    try:
+        rows = _files_table().select("id, deleted_at").limit(1000).execute().data or []
+        limit = datetime.now(timezone.utc) - timedelta(days=TRASH_DAYS)
+        old = []
+        for r in rows:
+            if r.get("deleted_at"):
+                d = datetime.fromisoformat(str(r["deleted_at"]).replace("Z", "+00:00"))
+                if d.tzinfo is None:
+                    d = d.replace(tzinfo=timezone.utc)
+                if d < limit:
+                    old.append(r["id"])
+        if old:
+            _files_table().delete().in_("id", old).execute()
+    except Exception:
+        pass
+
+
+def _file_or_404(file_id: int, include_deleted: bool = False) -> Dict[str, Any]:
     try:
         rows = _files_table().select("*").eq("id", file_id).execute().data or []
+        if rows and rows[0].get("deleted_at") and not include_deleted:
+            rows = []
     except Exception as e:
         raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
     if not rows:
@@ -1003,9 +1075,10 @@ def list_export_files(user: Dict[str, Any] = Depends(get_current_user)):
     _files_guard(user)
     try:
         rows = (
-            _files_table().select("id, name, status, item_count, created_by, updated_by, updated_at, finalized_by, finalized_at")
-            .order("updated_at", desc=True).limit(200).execute().data or []
+            _files_table().select("*").order("updated_at", desc=True).limit(300).execute().data or []
         )
+        rows = [{k: r.get(k) for k in ("id", "name", "status", "item_count", "created_by", "updated_by", "updated_at", "finalized_by", "finalized_at")}
+                for r in rows if not r.get("deleted_at")][:200]
     except Exception as e:
         raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
     return {"files": rows}
@@ -1036,7 +1109,7 @@ def save_export_file(payload: ExportFileIn, user: Dict[str, Any] = Depends(get_c
     actor, ts = user["initial"], now_iso()
     body = {"name": name, "items": items, "item_count": len(items), "updated_by": actor, "updated_at": ts}
     try:
-        same = _files_table().select("id, status").eq("name", name).execute().data or []
+        same = [r for r in (_files_table().select("*").eq("name", name).execute().data or []) if not r.get("deleted_at")]
     except Exception as e:
         raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
     if payload.id:
@@ -1090,10 +1163,69 @@ def finalize_export_file(file_id: int, payload: ExportFileIn, user: Dict[str, An
 
 @app.delete("/api/export/files/{file_id}")
 def delete_export_file(file_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    """삭제 = 휴지통으로 이동 (7일 뒤 영구 삭제). v5 SQL 실행 전이면 바로 삭제"""
     _files_guard(user)
     f = _file_or_404(file_id)
+    if _v5("files"):
+        _files_table().update({"deleted_at": now_iso(), "deleted_by": user["initial"]}).eq("id", file_id).execute()
+        return {"message": f"[{f['name']}] 파일을 휴지통으로 옮겼습니다. {TRASH_DAYS}일 안에 복구할 수 있습니다."}
     _files_table().delete().eq("id", file_id).execute()
     return {"message": f"[{f['name']}] 파일을 삭제했습니다. (이미 이동된 금형은 그대로 유지됩니다)"}
+
+
+def _trash_rows() -> List[Dict[str, Any]]:
+    _purge_expired_trash()
+    if not _v5("files"):
+        return []
+    rows = [r for r in (_files_table().select("*").limit(1000).execute().data or []) if r.get("deleted_at")]
+    out = []
+    now = datetime.now(timezone.utc)
+    for r in sorted(rows, key=lambda x: str(x["deleted_at"]), reverse=True):
+        d = datetime.fromisoformat(str(r["deleted_at"]).replace("Z", "+00:00"))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        left = max(0, TRASH_DAYS - (now - d).days)
+        out.append({"id": r["id"], "name": r["name"], "status": r["status"], "item_count": r["item_count"],
+                    "deleted_by": r.get("deleted_by"), "deleted_at": r["deleted_at"], "days_left": left})
+    return out
+
+
+@app.get("/api/export/trash")
+def list_trash(user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    return {"files": _trash_rows(), "days": TRASH_DAYS, "enabled": _v5("files")}
+
+
+@app.post("/api/export/trash/{file_id}/restore")
+def restore_trash(file_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    f = _file_or_404(file_id, include_deleted=True)
+    if not f.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="휴지통에 있는 파일이 아닙니다.")
+    same = [r for r in (_files_table().select("*").eq("name", f["name"]).execute().data or []) if not r.get("deleted_at")]
+    if same:
+        raise HTTPException(status_code=409, detail=f"같은 이름 [{f['name']}] 의 파일이 이미 있어 복구할 수 없습니다. 기존 파일 이름을 바꾸거나 삭제한 뒤 복구해 주세요.")
+    _files_table().update({"deleted_at": None, "deleted_by": None}).eq("id", file_id).execute()
+    return {"message": f"[{f['name']}] 파일을 복구했습니다."}
+
+
+@app.delete("/api/export/trash/{file_id}")
+def purge_trash_file(file_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    f = _file_or_404(file_id, include_deleted=True)
+    if not f.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="휴지통에 있는 파일이 아닙니다.")
+    _files_table().delete().eq("id", file_id).execute()
+    return {"message": f"[{f['name']}] 파일을 영구 삭제했습니다."}
+
+
+@app.delete("/api/export/trash")
+def empty_trash(user: Dict[str, Any] = Depends(get_current_user)):
+    _files_guard(user)
+    ids = [r["id"] for r in _trash_rows()]
+    if ids:
+        _files_table().delete().in_("id", ids).execute()
+    return {"message": f"휴지통을 비웠습니다. ({len(ids)}개 영구 삭제)"}
 
 
 @app.get("/api/molds/parts")
@@ -1131,7 +1263,10 @@ def get_mold_detail(mold_id: int, user: Dict[str, Any] = Depends(get_current_use
                 .eq("mold_id", mold_id).order("taken_at", desc=True).limit(300).execute().data or [])
 
     def q_memos():
-        return (supabase.table("mold_memos").select("id, memo, core_status, actor_initial, created_at")
+        cols = "id, memo, core_status, actor_initial, created_at"
+        if _v5("memo"):
+            cols += ", prev_memo, prev_status, edited_by, edited_at"
+        return (supabase.table("mold_memos").select(cols)
                 .eq("mold_id", mold_id).order("created_at", desc=True).limit(100).execute().data or [])
 
     def q_hist():
@@ -1248,7 +1383,7 @@ def save_mold_memo(mold_id: int, payload: MemoUpdateRequest, user: Dict[str, Any
 
 
 def _memo_for_edit(memo_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
-    rows = supabase.table("mold_memos").select("id, mold_id, actor_initial").eq("id", memo_id).execute().data or []
+    rows = supabase.table("mold_memos").select("id, mold_id, actor_initial, memo, core_status").eq("id", memo_id).execute().data or []
     if not rows:
         raise HTTPException(status_code=404, detail="메모를 찾을 수 없습니다.")
     row = rows[0]
@@ -1276,9 +1411,13 @@ def edit_memo(memo_id: int, payload: MemoUpdateRequest, user: Dict[str, Any] = D
     upd: Dict[str, Any] = {"memo": memo}
     if payload.core_status is not None and payload.core_status.strip():
         upd["core_status"] = payload.core_status.strip()
+    old_memo, old_status = row.get("memo") or "", row.get("core_status") or ""
+    changed = memo != old_memo or ("core_status" in upd and upd["core_status"] != old_status)
+    if changed and _v5("memo"):       # 이전 내용 / 수정자 / 일시 기록
+        upd.update({"prev_memo": old_memo, "prev_status": old_status, "edited_by": user.get("initial") or "", "edited_at": now_iso()})
     supabase.table("mold_memos").update(upd).eq("id", memo_id).execute()
     _sync_status_memo(row["mold_id"], user.get("initial") or "")
-    return {"message": "메모를 수정했습니다."}
+    return {"message": "메모를 수정했습니다." if changed else "변경된 내용이 없습니다."}
 
 
 @app.delete("/api/memos/{memo_id}")

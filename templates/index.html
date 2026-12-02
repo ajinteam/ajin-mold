@@ -144,6 +144,11 @@
     .kpis { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
     .kpi { border: 1px solid #dbe3ee; border-radius: 10px; padding: 6px 12px; background: #f8fafc; font-size: 12px; color: var(--muted); }
     .kpi b { display: block; font-size: 18px; color: var(--text); }
+    .edtip { display: inline-block; font-size: 11px; color: #b45309; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 999px; padding: 1px 8px; cursor: help; white-space: nowrap; }
+    #tip { position: fixed; z-index: 200; max-width: min(300px, 86vw); background: #111827; color: #fff; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.5; box-shadow: 0 6px 24px rgba(0,0,0,.3); display: none; pointer-events: none; }
+    #tip .tl { color: #9ca3af; font-size: 11px; }
+    #tip del { color: #fca5a5; } #tip ins { color: #86efac; text-decoration: none; }
+    .trtab button.on { background: #dbeafe; border-color: #93c5fd; color: #1e3a8a; font-weight: 700; }
     details.help { margin-top: 8px; font-size: 12px; color: var(--muted); }
     details.help summary { cursor: pointer; }
     .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 4px; }
@@ -480,6 +485,7 @@
             <span class="btngrp"><button class="mini" onclick="showAllParts()">하위 품목 전체보기</button><button class="mini" onclick="hideAllParts()">하위 품목 해제</button></span>
           </span>
         </div>
+        <details class="help" style="margin:0 0 8px;"><summary>목록 사용법</summary>ID 칸을 누르면 금형이 선택되어 위쪽 [이동 저장]에 쓰입니다. [품목정보 / 상세정보 / 사진정보 / 메모]는 해당 창이 열리고, 메모 옆 [편집]은 가장 최근 메모를 바로 수정합니다. 뒤로가기 버튼으로 열린 창을 닫을 수 있습니다.</details>
         <div class="tblwrap">
           <table class="mt">
             <thead>
@@ -509,10 +515,22 @@
           <button onclick="newWork()">새로고침</button>
         </div>
         <div id="filesPanel" class="hidden" style="margin-top:10px;">
-          <div class="tblwrap"><table class="mt">
+          <div class="bar trtab" style="margin-bottom:6px;">
+            <button class="mini on" id="btnFilesView" onclick="showFilesView('files')">저장 파일</button>
+            <button class="mini" id="btnTrashView" onclick="showFilesView('trash')">휴지통 <span id="trashCnt"></span></button>
+          </div>
+          <div id="filesView"><div class="tblwrap"><table class="mt">
             <thead><tr><th>파일 이름</th><th>건수</th><th>수정자 / 일시</th><th>불러오기</th><th>삭제</th></tr></thead>
             <tbody id="filesBody"></tbody>
-          </table></div>
+          </table></div></div>
+          <div id="trashView" class="hidden">
+            <div class="tblwrap"><table class="mt">
+              <thead><tr><th>파일 이름</th><th>건수</th><th>삭제자 / 일시</th><th>남은 기간</th><th>복구</th><th>영구삭제</th></tr></thead>
+              <tbody id="trashBody"></tbody>
+            </table></div>
+            <div class="btnrow end" style="margin-top:8px;"><button class="danger" onclick="emptyTrash()">휴지통 비우기</button></div>
+          </div>
+          <details class="help"><summary>도움말</summary>삭제한 파일은 [휴지통]으로 옮겨져 7일 동안 보관되며, 그 안에는 [복구]할 수 있습니다. 7일이 지나면 자동으로 영구 삭제되고, [영구삭제]·[휴지통 비우기]로 바로 지울 수도 있습니다. 이미 최종저장으로 이동된 금형은 파일을 지워도 그대로 유지됩니다.</details>
         </div>
       </div>
       <div class="card">
@@ -1118,6 +1136,39 @@ async function resetFilters() {
 
 function fmtAjin(a) { const t = String(a == null ? "" : a).trim(); return !t ? "" : (t.includes("#") ? t : "#" + t); }
 function shortDt(t) { const d = new Date(t); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; }
+// 메모 수정 이력 칩: 마우스를 올리거나(폰은 터치) 이전 내용 → 수정 내용, 수정자 이니셜, 일시를 보여줌
+function memoEditChip(e) {
+  if (!e || !e.edited_by) return "";
+  const data = encodeURIComponent(JSON.stringify({ p: e.prev_memo || "", n: e.memo || "", ps: e.prev_status || "", ns: e.core_status || "", by: e.edited_by, at: e.edited_at }));
+  return `<span class="edtip" tabindex="0" data-tip="${data}">✎ 수정됨</span>`;
+}
+(function () {
+  const tip = () => document.getElementById("tip");
+  function show(el) {
+    let d; try { d = JSON.parse(decodeURIComponent(el.dataset.tip)); } catch (e) { return; }
+    const st = (d.ps || d.ns) && d.ps !== d.ns ? `<div><span class="tl">상태</span> <del>${esc(d.ps || "-")}</del> → <ins>${esc(d.ns || "-")}</ins></div>` : "";
+    const t = tip();
+    t.innerHTML = `<div class="tl">메모 수정 이력</div><div><span class="tl">이전</span> <del>${esc(d.p || "(없음)")}</del></div><div><span class="tl">수정</span> <ins>${esc(d.n)}</ins></div>${st}<div class="tl" style="margin-top:4px;">${esc(d.by)} · ${esc(fmtDt(d.at))}</div>`;
+    t.style.display = "block";
+    const r = el.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+    t.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left)) + "px";
+    t.style.top = (r.top - h - 8 > 8 ? r.top - h - 8 : r.bottom + 8) + "px";
+  }
+  const hide = () => { tip().style.display = "none"; };
+  document.addEventListener("mouseover", e => { const el = e.target.closest && e.target.closest(".edtip"); if (el) show(el); });
+  document.addEventListener("mouseout", e => { if (e.target.closest && e.target.closest(".edtip")) hide(); });
+  document.addEventListener("focusin", e => { const el = e.target.closest && e.target.closest(".edtip"); if (el) show(el); });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("click", e => { const el = e.target.closest && e.target.closest(".edtip"); if (el) show(el); else hide(); });
+})();
+
+function applyMemoEdit(id, memos) {
+  const row = CURRENT_MOLDS.find(x => x.id === id);
+  if (!row) return;
+  const ed = (memos || []).filter(x => x.edited_by).sort((a, b) => String(b.edited_at).localeCompare(String(a.edited_at)))[0];
+  row.memo_edit = ed ? { memo: ed.memo, core_status: ed.core_status, prev_memo: ed.prev_memo, prev_status: ed.prev_status, edited_by: ed.edited_by, edited_at: ed.edited_at } : null;
+}
+
 function lastByHtml(m) {
   const items = [["이동", m.moved_by, m.moved_at], ["사진", m.photo_by, m.photo_at], ["메모", m.memo_by, m.memo_at]].filter(x => x[1]);
   if (!items.length) return m.updated_by ? `<span class="muted small">변경</span> <strong>${esc(m.updated_by)}</strong>` : "";
@@ -1146,7 +1197,7 @@ function moldRowHtml(m) {
         ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
         <button onclick="openDetail(${m.id})">상세정보</button>
         <button onclick="openPhotos(${m.id})">사진정보</button>
-        <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>
+        <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>${m.status_memo ? `<button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>` : ""}${memoEditChip(m.memo_edit)}
       </div></div></td>
     <td data-label="최종 변경자">${lastByHtml(m)}</td>
   </tr>`;
@@ -1229,7 +1280,7 @@ function qrCardHtml(m) {
       ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
       <button onclick="openDetail(${m.id})">상세정보</button>
       <button onclick="openPhotos(${m.id})">사진정보</button>
-      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>
+      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>${m.status_memo ? `<button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>` : ""}${memoEditChip(m.memo_edit)}
     </div></div>`;
 }
 
@@ -1400,7 +1451,8 @@ async function openPhotos(id) {
       <div class="row" style="margin-top:12px;">
         <label class="upl">📷 촬영하기<input type="file" accept="image/*" capture="environment" onchange="uploadPhoto(this)"></label>
         <label class="upl alt">🖼️ 앨범에서 선택<input type="file" accept="image/*" onchange="uploadPhoto(this)"></label>
-      </div>`;
+      </div>
+      <details class="help"><summary>도움말</summary>사진을 누르면 크게 보이고, [전체보기]에서는 좌우로 넘기거나 두 손가락(또는 + / − 버튼)으로 확대·축소할 수 있습니다. 사진 다운로드 파일 이름은 '모델명_아진번호'로 자동 지정됩니다.</details>`;
   }, true);
   if (d) renderPhotoGrid();
 }
@@ -1678,15 +1730,22 @@ let MEMO_ID = null;
 
 let MEMO_EDIT = null, MEMO_D = null;
 function canEditMemo(x) { return CURRENT_USER.role === "master" || (x.actor_initial && x.actor_initial === CURRENT_USER.initial); }
+let MEMO_AUTO = false;
 function memoHtml(d) {
   MEMO_D = d;
+  if (MEMO_AUTO) {                                   // [편집] 버튼으로 들어오면 가장 최근 메모를 바로 편집 상태로
+    MEMO_AUTO = false;
+    const f = (d.memos || [])[0];
+    if (f && canEditMemo(f)) MEMO_EDIT = f.id;
+    else setTimeout(() => toast(f ? "작성자 본인 또는 마스터만 편집할 수 있습니다." : "편집할 메모가 없습니다."), 80);
+  }
   const memos = (d.memos || []).map(x => {
     if (MEMO_EDIT === x.id) return `<li><b>${esc(x.actor_initial)}</b> <span class="muted">${esc(fmtDt(x.created_at))}</span>
       <input id="editStatus" type="text" value="${esc(x.core_status)}" style="margin:6px 0;">
       <textarea id="editText" rows="3">${esc(x.memo)}</textarea>
       <div class="sbtns" style="margin-top:6px;"><button onclick="saveMemoEdit(${x.id})">💾 저장</button><button onclick="cancelMemoEdit()">취소</button></div></li>`;
     return `<li><b>${esc(x.actor_initial)}</b> <span class="muted">${esc(fmtDt(x.created_at))}</span>
-      ${x.core_status ? `<span class="pill">${esc(x.core_status)}</span>` : ""}<div>${esc(x.memo)}</div>
+      ${x.core_status ? `<span class="pill">${esc(x.core_status)}</span>` : ""}${memoEditChip(x)}<div>${esc(x.memo)}</div>
       ${canEditMemo(x) ? `<div class="sbtns" style="margin-top:4px;"><button onclick="startMemoEdit(${x.id})">수정</button><button onclick="deleteMemo(${x.id})" style="color:#b91c1c;">삭제</button></div>` : ""}</li>`;
   }).join("");
   const moves = (d.history || []).map(h => `<li><b>${esc(h.actor_initial)}</b> <span class="muted">${esc(fmtDt(h.created_at))}</span>
@@ -1695,7 +1754,8 @@ function memoHtml(d) {
     <div class="fld"><span>메모 (금형 상태 · 특이사항)</span><textarea id="memoText" rows="3" placeholder="메모 내용을 입력하면 저장할 수 있습니다" oninput="document.getElementById('memoSaveBtn').disabled = !this.value.trim()"></textarea></div>
     <div class="btnrow" style="margin:0 0 6px;"><button class="primary" id="memoSaveBtn" onclick="saveMemo()" disabled>💾 메모 저장 (${esc(CURRENT_USER.initial)})</button></div>
     <h4 style="margin:12px 0 2px;">메모 기록</h4><ul class="log">${memos || '<li class="muted">저장된 메모가 없습니다.</li>'}</ul>
-    <h4 style="margin:12px 0 2px;">이동 이력</h4><ul class="log">${moves || '<li class="muted">이동 이력이 없습니다.</li>'}</ul>`;
+    <h4 style="margin:12px 0 2px;">이동 이력</h4><ul class="log">${moves || '<li class="muted">이동 이력이 없습니다.</li>'}</ul>
+    <details class="help"><summary>도움말</summary>메모는 내용을 입력해야 저장됩니다. 본인이 쓴 메모(마스터는 모두)는 [수정]·[삭제]할 수 있고, 수정하면 '✎ 수정됨' 표시에 마우스를 올리거나 눌러서 이전 내용·수정 내용·수정자·날짜를 볼 수 있습니다.</details>`;
 }
 
 function rerenderMemo() { if (MEMO_D) setModalBody(moldHead(MEMO_D.mold) + memoHtml(MEMO_D)); }
@@ -1705,6 +1765,7 @@ function cancelMemoEdit() { MEMO_EDIT = null; rerenderMemo(); }
 async function refreshAfterMemoChange(id) {
   MEMO_EDIT = null;
   const d = await getDetail(id, true);
+  applyMemoEdit(id, d.memos);
   syncRow(d.mold);
   if (MEMO_ID === id) setModalBody(moldHead(d.mold) + memoHtml(d));
 }
@@ -1727,6 +1788,11 @@ async function deleteMemo(mid) {
   if (!res.ok) return alert(data.detail || "삭제 실패");
   toast(data.message);
   await refreshAfterMemoChange(MEMO_ID);
+}
+
+function editLatestMemo(id) {
+  MEMO_ID = id; MEMO_EDIT = null; MEMO_AUTO = true;
+  openMoldWindow(id, "메모", true, memoHtml, true);
 }
 
 function openMemo(id) {
@@ -1877,10 +1943,57 @@ async function refreshFiles() {
       <td><button class="mini danger" onclick="deleteFile(${f.id})">삭제</button></td></tr>`).join("")
     : '<tr><td colspan="5" class="muted" style="text-align:center;">저장된 파일이 없습니다.</td></tr>';
 }
+let FILES_VIEW = "files";
+function showFilesView(v) {
+  FILES_VIEW = v;
+  document.getElementById("filesView").classList.toggle("hidden", v !== "files");
+  document.getElementById("trashView").classList.toggle("hidden", v !== "trash");
+  document.getElementById("btnFilesView").classList.toggle("on", v === "files");
+  document.getElementById("btnTrashView").classList.toggle("on", v === "trash");
+  if (v === "trash") refreshTrash(); else refreshFiles();
+}
+
+async function refreshTrash() {
+  const body = document.getElementById("trashBody");
+  const res = await fetch("/api/export/trash", { headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) { body.innerHTML = `<tr><td colspan="6" class="muted">${esc(data.detail || "휴지통을 불러오지 못했습니다.")}</td></tr>`; return; }
+  const fl = data.files || [];
+  document.getElementById("trashCnt").textContent = fl.length ? `(${fl.length})` : "";
+  if (!data.enabled) { body.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;">휴지통을 쓰려면 Supabase SQL Editor에서 supabase_migration_v5.sql을 1회 실행해 주세요.</td></tr>'; return; }
+  body.innerHTML = fl.length ? fl.map(f => `<tr>
+      <td data-label="파일 이름">${esc(f.name)} ${fileTag(f.status)}</td><td data-label="건수">${f.item_count}건</td>
+      <td data-label="삭제">${esc(f.deleted_by || "")} <span class="muted small">${esc(fmtDt(f.deleted_at))}</span></td>
+      <td data-label="남은 기간">${f.days_left}일</td>
+      <td><button class="mini" onclick="restoreTrash(${f.id})">복구</button></td>
+      <td><button class="mini danger" onclick="purgeTrash(${f.id})">영구삭제</button></td></tr>`).join("")
+    : '<tr><td colspan="6" class="muted" style="text-align:center;">휴지통이 비어 있습니다.</td></tr>';
+}
+async function restoreTrash(id) {
+  const res = await fetch(`/api/export/trash/${id}/restore`, { method: "POST", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "복구 실패");
+  toast(data.message); refreshTrash();
+}
+async function purgeTrash(id) {
+  if (!confirm("이 파일을 영구 삭제할까요? 복구할 수 없습니다.")) return;
+  const res = await fetch("/api/export/trash/" + id, { method: "DELETE", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "삭제 실패");
+  toast(data.message); refreshTrash();
+}
+async function emptyTrash() {
+  if (!confirm("휴지통의 모든 파일을 영구 삭제할까요? 복구할 수 없습니다.")) return;
+  const res = await fetch("/api/export/trash", { method: "DELETE", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "실패");
+  toast(data.message); refreshTrash();
+}
+
 function toggleFiles() {
   const p = document.getElementById("filesPanel");
   p.classList.toggle("hidden");
-  if (!p.classList.contains("hidden")) refreshFiles();
+  if (!p.classList.contains("hidden")) showFilesView("files");
 }
 
 async function saveTemp() {
@@ -1931,7 +2044,7 @@ async function loadFile(id) {
 
 async function deleteFile(id) {
   const f = FILES.find(x => x.id === id);
-  if (!confirm(`[${f ? f.name : id}] 파일을 삭제할까요?` + (f && f.status === "최종" ? "\n(이미 이동된 금형은 그대로 유지됩니다)" : "") + "\n삭제하면 복구할 수 없습니다.")) return;
+  if (!confirm(`[${f ? f.name : id}] 파일을 삭제할까요?` + (f && f.status === "최종" ? "\n(이미 이동된 금형은 그대로 유지됩니다)" : "") + "\n휴지통으로 이동하며 7일 안에 복구할 수 있습니다.")) return;
   const res = await fetch("/api/export/files/" + id, { method: "DELETE", headers: authHeaders() });
   const data = await safeJson(res);
   if (!res.ok) return alert(data.detail || "삭제 실패");
@@ -1942,6 +2055,9 @@ async function deleteFile(id) {
 
 function resetExportView() {
   document.getElementById("filesPanel").classList.add("hidden");
+  FILES_VIEW = "files";
+  ["filesView", "trashView"].forEach((id, i) => document.getElementById(id).classList.toggle("hidden", i === 1));
+  document.getElementById("btnFilesView").classList.add("on"); document.getElementById("btnTrashView").classList.remove("on");
   const sc = document.getElementById("outScope"); if (sc) sc.value = "all";
   const pv = document.getElementById("pv"); if (pv.classList.contains("show")) closePreview(true);
   BASKET = []; CUR_FILE = null; saveBasket(); renderBasket();   // 담아 둔 금형도 비움 (저장된 파일은 그대로)
@@ -2437,5 +2553,6 @@ function escapeHtml(str) {
 
 initSession();
 </script>
+<div id="tip"></div>
 </body>
 </html>
