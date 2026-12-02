@@ -76,8 +76,13 @@ app.add_middleware(RestorePathMiddleware)
 SESSIONS: Dict[str, Dict[str, Any]] = {}
 
 
-def hash_password(raw_pw: str) -> str:
+def hash_password_exact(raw_pw: str) -> str:
     return hashlib.sha256(raw_pw.encode("utf-8")).hexdigest()
+
+
+def hash_password(raw_pw: str) -> str:
+    """비밀번호는 대/소문자 구분 없이 저장·비교 (소문자로 통일해서 해시)"""
+    return hash_password_exact(raw_pw.casefold())
 
 
 def now_iso() -> str:
@@ -266,21 +271,27 @@ def index():
 @app.post("/api/auth/login")
 def login(payload: LoginRequest):
     pw_hash = hash_password(payload.password)
+    legacy_hash = hash_password_exact(payload.password)       # 예전 방식(대소문자 구분)으로 저장된 비밀번호
     uname = payload.username.strip()
     res = (
         supabase.table("users")
-        .select("id, username, full_name, initial, role, assigned_location, is_active")
+        .select("id, username, full_name, initial, role, assigned_location, is_active, password_hash")
         .ilike("username", uname.replace("\\", "\\\\").replace("%", "\\%").replace("*", "\\*"))   # 대/소문자 구분 없이
-        .eq("password_hash", pw_hash)
         .execute()
     )
-    rows = [r for r in (res.data or []) if str(r.get("username") or "").casefold() == uname.casefold()]
+    rows = [r for r in (res.data or []) if str(r.get("username") or "").casefold() == uname.casefold()
+            and r.get("password_hash") in (pw_hash, legacy_hash)]
     rows.sort(key=lambda r: r.get("username") != uname)        # 정확히 같은 철자를 우선
     if not rows:
         raise HTTPException(status_code=401, detail="아이디 또는 비밀번호가 올바르지 않습니다.")
     u = rows[0]
     if not u.get("is_active"):
         raise HTTPException(status_code=403, detail="비활성화된 계정입니다. 마스터에게 문의하세요.")
+    if u.get("password_hash") != pw_hash:          # 예전 비밀번호는 로그인 성공 시 대소문자 무시 방식으로 자동 전환
+        try:
+            supabase.table("users").update({"password_hash": pw_hash}).eq("id", u["id"]).execute()
+        except Exception:
+            pass
 
     user_info = {
         "id": u["id"],

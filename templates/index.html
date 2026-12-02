@@ -1388,6 +1388,7 @@ async function doBulkMove(toWarehouse) {
   toast(data.message);
   document.getElementById("bulkMemo").value = "";
   document.getElementById("bulkStatus").value = "정상";
+  document.getElementById("bulkTargetLoc").value = "";      // 이동 후에는 '이동할 위치 선택' 상태로
   clearQueue(true);
   Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
   if (LIST.loaded) await loadMolds(true, true);
