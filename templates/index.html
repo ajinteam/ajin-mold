@@ -144,6 +144,8 @@
     .kpis { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
     .kpi { border: 1px solid #dbe3ee; border-radius: 10px; padding: 6px 12px; background: #f8fafc; font-size: 12px; color: var(--muted); }
     .kpi b { display: block; font-size: 18px; color: var(--text); }
+    .unsaved { color: #dc2626; font-weight: 700; font-size: 13px; }
+    #basketBadge.dirty { background: #dc2626 !important; color: #fff !important; }
     .edtip { display: inline-block; font-size: 11px; color: #b45309; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 999px; padding: 1px 8px; cursor: help; white-space: nowrap; }
     #tip { position: fixed; z-index: 200; max-width: min(300px, 86vw); background: #111827; color: #fff; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.5; box-shadow: 0 6px 24px rgba(0,0,0,.3); display: none; pointer-events: none; }
     #tip .tl { color: #9ca3af; font-size: 11px; }
@@ -547,7 +549,7 @@
           <button class="primary" onclick="downloadOutbound()">금형출고 엑셀</button>
           <label class="small" style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="optWeight" checked style="width:auto; margin:0;"> 무게 포함</label>
         </div>
-        <details class="help"><summary>도움말</summary>내보내기 창을 떠나면 담아 둔 목록은 비워지니 필요한 작업은 [임시저장]으로 저장해 두세요. 범위를 [전체]로 하면 라벨이 업체 구분 없이 A4에 이어서 인쇄되고, 업체/모델을 고르면 그 금형만 인쇄·저장됩니다. 인쇄 창에서 대상을 'PDF로 저장'으로 고르면 PDF가 됩니다. 보관위치를 바꾸면 출고 엑셀의 이동처에 반영되고, [최종저장] 때 실제 금형 이동이 실행됩니다.</details>
+        <details class="help"><summary>도움말</summary>담아 둔 목록은 다른 창으로 이동해도 유지되며, 저장하지 않았거나 저장 후 바뀐 내용이 있으면 빨간 '저장되지 않음'이 표시됩니다. [임시저장]으로 저장해 두세요. 범위를 [전체]로 하면 라벨이 업체 구분 없이 A4에 이어서 인쇄되고, 업체/모델을 고르면 그 금형만 인쇄·저장됩니다. 인쇄 창에서 대상을 'PDF로 저장'으로 고르면 PDF가 됩니다. 보관위치를 바꾸면 출고 엑셀의 이동처에 반영되고, [최종저장] 때 실제 금형 이동이 실행됩니다.</details>
       </div>
       <div class="card">
         <div class="tblwrap">
@@ -1197,7 +1199,7 @@ function moldRowHtml(m) {
         ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
         <button onclick="openDetail(${m.id})">상세정보</button>
         <button onclick="openPhotos(${m.id})">사진정보</button>
-        <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>${m.status_memo ? `<button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>` : ""}${memoEditChip(m.memo_edit)}
+        <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button><button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>${memoEditChip(m.memo_edit)}
       </div></div></td>
     <td data-label="최종 변경자">${lastByHtml(m)}</td>
   </tr>`;
@@ -1280,7 +1282,7 @@ function qrCardHtml(m) {
       ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
       <button onclick="openDetail(${m.id})">상세정보</button>
       <button onclick="openPhotos(${m.id})">사진정보</button>
-      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>${m.status_memo ? `<button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>` : ""}${memoEditChip(m.memo_edit)}
+      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button><button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>${memoEditChip(m.memo_edit)}
     </div></div>`;
 }
 
@@ -1828,17 +1830,23 @@ function sortBasket() {
   BASKET.sort((a, b) => natKey(a.model_name).localeCompare(natKey(b.model_name)) || (a.sort_order || 0) - (b.sort_order || 0) || natKey(a.ajin_no).localeCompare(natKey(b.ajin_no)));
 }
 let CUR_FILE = null;           // 불러오거나 저장한 파일 {id, name, status}  (status: 임시 | 최종)
+let SAVED_SIG = "";            // 마지막으로 저장/불러온 시점의 목록 (이와 다르면 '저장되지 않음')
+const curSig = () => JSON.stringify(BASKET.map(x => ({ id: x.id, dest: x.dest || "" })));
+const isDirty = () => BASKET.length > 0 && !isFinal() && (!CUR_FILE || SAVED_SIG !== curSig());
+function markSaved() { SAVED_SIG = curSig(); }
 const isFinal = () => !!(CUR_FILE && CUR_FILE.status === "최종");
 function loadBasket() {
   try { BASKET = JSON.parse(localStorage.getItem(basketKey()) || "[]") || []; } catch (e) { BASKET = []; }
   try { CUR_FILE = JSON.parse(localStorage.getItem(basketKey() + "_file") || "null"); } catch (e) { CUR_FILE = null; }
+  try { SAVED_SIG = localStorage.getItem(basketKey() + "_sig") || ""; } catch (e) { SAVED_SIG = ""; }
   sortBasket(); updateBasketBadge();
 }
-function saveBasket() { try { localStorage.setItem(basketKey(), JSON.stringify(BASKET)); localStorage.setItem(basketKey() + "_file", JSON.stringify(CUR_FILE)); } catch (e) {} updateBasketBadge(); }
+function saveBasket() { try { localStorage.setItem(basketKey(), JSON.stringify(BASKET)); localStorage.setItem(basketKey() + "_file", JSON.stringify(CUR_FILE)); localStorage.setItem(basketKey() + "_sig", SAVED_SIG); } catch (e) {} updateBasketBadge(); }
 function updateBasketBadge() {
   const b = document.getElementById("basketBadge");
   if (!b) return;
   b.textContent = BASKET.length; b.classList.toggle("hidden", !BASKET.length);
+  b.classList.toggle("dirty", isDirty());
 }
 const BASKET_FIELDS = ["id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "sort_order", "dest"];
 
@@ -1896,7 +1904,9 @@ function scopeName() {
 function renderFileBar() {
   const t = document.getElementById("fileTitle");
   if (!t) return;
-  t.innerHTML = CUR_FILE ? `📄 ${esc(CUR_FILE.name)} <span class="${isFinal() ? "tag-fin" : "tag-tmp"}">(${esc(CUR_FILE.status)})</span>` : "저장 안 된 작업";
+  t.innerHTML = (CUR_FILE ? `📄 ${esc(CUR_FILE.name)} <span class="${isFinal() ? "tag-fin" : "tag-tmp"}">(${esc(CUR_FILE.status)})</span>` : "작업 목록") +
+    (isDirty() ? ' <span class="unsaved">저장되지 않음</span>' : "");
+  updateBasketBadge();
   document.getElementById("fileMeta").textContent = isFinal() ? "최종 저장됨 · 수정 불가 (출력만 가능)" : CUR_FILE ? "수정 후 [임시저장]으로 같은 파일에 저장" : "";
   document.getElementById("btnSaveTemp").disabled = isFinal();
   document.getElementById("btnSaveFinal").disabled = isFinal();
@@ -2005,7 +2015,7 @@ async function saveTemp() {
   const data = await safeJson(res);
   if (!res.ok) { alert(data.detail || "저장 실패"); return false; }
   CUR_FILE = { id: data.id, name: data.name, status: "임시" };
-  saveBasket(); renderBasket(); refreshFiles();
+  markSaved(); saveBasket(); renderBasket(); refreshFiles();
   toast(data.message);
   return true;
 }
@@ -2025,7 +2035,7 @@ async function saveFinal() {
   CUR_FILE = { id: data.id, name: data.name, status: "최종" };
   Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
   await refreshBasket();
-  saveBasket(); renderBasket(); refreshFiles();
+  markSaved(); saveBasket(); renderBasket(); refreshFiles();
   toast(data.message);
   if (LIST.loaded) loadMolds(true, true);
 }
@@ -2037,7 +2047,7 @@ async function loadFile(id) {
   if (!res.ok) return alert(data.detail || "불러오기 실패");
   BASKET = (data.items || []).map(m => { const o = {}; BASKET_FIELDS.concat(["qty", "weight"]).forEach(k => o[k] = m[k]); if (o.dest === o.current_warehouse) o.dest = ""; return o; });
   CUR_FILE = { id: data.file.id, name: data.file.name, status: data.file.status };
-  sortBasket(); saveBasket(); renderBasket();
+  sortBasket(); markSaved(); saveBasket(); renderBasket();
   document.getElementById("filesPanel").classList.add("hidden");
   toast(`[${CUR_FILE.name}] (${CUR_FILE.status}) 불러옴 · ${BASKET.length}건` + (isFinal() ? " · 최종 파일은 출력만 가능합니다." : ""));
 }
@@ -2048,7 +2058,7 @@ async function deleteFile(id) {
   const res = await fetch("/api/export/files/" + id, { method: "DELETE", headers: authHeaders() });
   const data = await safeJson(res);
   if (!res.ok) return alert(data.detail || "삭제 실패");
-  if (CUR_FILE && CUR_FILE.id === id) { CUR_FILE = null; saveBasket(); renderBasket(); }
+  if (CUR_FILE && CUR_FILE.id === id) { CUR_FILE = null; SAVED_SIG = ""; saveBasket(); renderBasket(); }
   toast(data.message);
   refreshFiles();
 }
@@ -2060,12 +2070,11 @@ function resetExportView() {
   document.getElementById("btnFilesView").classList.add("on"); document.getElementById("btnTrashView").classList.remove("on");
   const sc = document.getElementById("outScope"); if (sc) sc.value = "all";
   const pv = document.getElementById("pv"); if (pv.classList.contains("show")) closePreview(true);
-  BASKET = []; CUR_FILE = null; saveBasket(); renderBasket();   // 담아 둔 금형도 비움 (저장된 파일은 그대로)
 }
 
 function newWork() {
-  if (BASKET.length && !confirm("현재 작업 목록을 비우고 새로고침할까요? (저장된 파일은 그대로 유지됩니다)")) return;
-  BASKET = []; CUR_FILE = null; saveBasket(); renderBasket();
+  if (BASKET.length && !confirm(isDirty() ? "저장되지 않은 작업 목록이 사라집니다. 비우고 새로고침할까요?" : "현재 작업 목록을 비우고 새로고침할까요? (저장된 파일은 그대로 유지됩니다)")) return;
+  BASKET = []; CUR_FILE = null; SAVED_SIG = ""; saveBasket(); renderBasket();
 }
 
 // 서버에서 최신 정보(현재 보관위치, 부품 수량, 무게) 확인. 삭제된 금형은 폴더에서 자동 제외
