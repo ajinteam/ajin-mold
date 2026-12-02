@@ -215,6 +215,7 @@ class ExportFileIn(BaseModel):
     id: Optional[int] = None
     name: str
     items: List[ExportItemIn]
+    move: bool = True        # 최종저장 시 금형 이동까지 실행할지 (False = 일반저장, 나중에 [금형이동] 가능)
 
 
 class MemoUpdateRequest(BaseModel):
@@ -265,14 +266,16 @@ def index():
 @app.post("/api/auth/login")
 def login(payload: LoginRequest):
     pw_hash = hash_password(payload.password)
+    uname = payload.username.strip()
     res = (
         supabase.table("users")
         .select("id, username, full_name, initial, role, assigned_location, is_active")
-        .eq("username", payload.username.strip())
+        .ilike("username", uname.replace("\\", "\\\\").replace("%", "\\%").replace("*", "\\*"))   # 대/소문자 구분 없이
         .eq("password_hash", pw_hash)
         .execute()
     )
-    rows = res.data or []
+    rows = [r for r in (res.data or []) if str(r.get("username") or "").casefold() == uname.casefold()]
+    rows.sort(key=lambda r: r.get("username") != uname)        # 정확히 같은 철자를 우선
     if not rows:
         raise HTTPException(status_code=401, detail="아이디 또는 비밀번호가 올바르지 않습니다.")
     u = rows[0]
@@ -362,7 +365,8 @@ def admin_create_user(payload: UserCreate, _: Dict[str, Any] = Depends(require_m
         if not loc_exists:
             supabase.table("locations").insert({"name": assigned_loc, "loc_type": "vendor", "is_active": True}).execute()
 
-    dup = supabase.table("users").select("id").eq("username", username).execute().data or []
+    dup = [r for r in (supabase.table("users").select("id, username").ilike("username", username.replace("%", "\\%").replace("*", "\\*")).execute().data or [])
+           if str(r.get("username") or "").casefold() == username.casefold()]
     if dup:
         raise HTTPException(status_code=409, detail="이미 존재하는 아이디입니다.")
 
@@ -551,7 +555,7 @@ def _v3() -> bool:
     return _V3["ok"]
 
 
-_V5: Dict[str, Dict[str, Any]] = {"memo": {"ok": False, "t": 0.0}, "files": {"ok": False, "t": 0.0}}
+_V5: Dict[str, Dict[str, Any]] = {k: {"ok": False, "t": 0.0} for k in ("memo", "files", "edits", "moved")}
 
 
 def _v5(kind: str) -> bool:
@@ -565,6 +569,10 @@ def _v5(kind: str) -> bool:
     try:
         if kind == "memo":
             supabase.table("mold_memos").select("prev_memo, prev_status, edited_by, edited_at").limit(1).execute()
+        elif kind == "edits":
+            supabase.table("mold_edits").select("mold_id, batch_at, field, old_value, new_value, edited_by").limit(1).execute()
+        elif kind == "moved":
+            supabase.table("export_files").select("moved_at, moved_by").limit(1).execute()
         else:
             supabase.table("export_files").select("deleted_at, deleted_by").limit(1).execute()
         st["ok"] = True
@@ -855,6 +863,7 @@ def search_molds(
     rows = res.data or []
     total = res.count if getattr(res, "count", None) is not None else len(rows)
     _attach_memo_edits(rows)
+    _attach_mold_edits(rows)
     return {"items": rows, "total": total, "offset": offset}
 
 
@@ -879,6 +888,97 @@ def _attach_memo_edits(rows: List[Dict[str, Any]]) -> None:
         m = best.get(r["id"])
         if m:
             r["memo_edit"] = {k: m.get(k) for k in ("memo", "core_status", "prev_memo", "prev_status", "edited_by", "edited_at")}
+
+
+EDIT_FIELDS = {
+    "model_name": "모델명1", "model_name2": "모델명2", "ajin_no": "AJIN No", "dw_no": "D.W No",
+    "mold_no": "MOLD No", "part_description": "부품 설명", "core_status": "금형/코어 상태",
+}
+
+
+def _edit_group(rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """한 금형의 편집 이력 행들 중 가장 최근 묶음(같은 batch_at)"""
+    rows = [r for r in rows if r.get("edited_by")]
+    if not rows:
+        return None
+    last = max(str(r["batch_at"]) for r in rows)
+    grp = [r for r in rows if str(r["batch_at"]) == last]
+    return {"at": last, "by": grp[0]["edited_by"],
+            "changes": [{"f": EDIT_FIELDS.get(r["field"], r["field"]), "o": r.get("old_value") or "", "n": r.get("new_value") or ""} for r in grp]}
+
+
+def _attach_mold_edits(rows: List[Dict[str, Any]]) -> None:
+    """목록의 각 금형에 가장 최근 정보 편집(이전 → 수정, 수정자, 일시)을 붙임 (호버 표시용)"""
+    ids = [r["id"] for r in rows]
+    if not ids or not _v5("edits"):
+        return
+    try:
+        found = (supabase.table("mold_edits").select("mold_id, batch_at, field, old_value, new_value, edited_by")
+                 .in_("mold_id", ids).limit(3000).execute().data or [])
+    except Exception:
+        return
+    by: Dict[Any, List[Dict[str, Any]]] = {}
+    for f in found:
+        by.setdefault(f["mold_id"], []).append(f)
+    for r in rows:
+        g = _edit_group(by.get(r["id"], []))
+        if g:
+            r["info_edit"] = g
+
+
+class MoldEditRequest(BaseModel):
+    model_name: Optional[str] = None
+    model_name2: Optional[str] = None
+    ajin_no: Optional[str] = None
+    dw_no: Optional[str] = None
+    mold_no: Optional[str] = None
+    part_description: Optional[str] = None
+    core_status: Optional[str] = None
+
+
+@app.put("/api/molds/{mold_id}")
+def edit_mold(mold_id: int, payload: MoldEditRequest, user: Dict[str, Any] = Depends(get_current_user)):
+    """금형정보 편집 (마스터/일반 사용자). 바뀐 항목만 이력(이전→수정, 이니셜, 일시)으로 남김"""
+    if user.get("role") == "vendor":
+        raise HTTPException(status_code=403, detail="외부업체 계정은 금형정보를 편집할 수 없습니다.")
+    mold = _get_mold_or_404(mold_id, user)
+    new: Dict[str, str] = {}
+    for k in EDIT_FIELDS:
+        v = getattr(payload, k)
+        if v is None:
+            continue
+        v = v.strip()
+        if k == "ajin_no":
+            v = v.lstrip("#").strip()
+        new[k] = v
+    if "model_name" in new and not new["model_name"]:
+        raise HTTPException(status_code=400, detail="모델명1은 비울 수 없습니다.")
+    if "ajin_no" in new and not new["ajin_no"]:
+        raise HTTPException(status_code=400, detail="AJIN No는 비울 수 없습니다.")
+    changes = {k: v for k, v in new.items() if v != (mold.get(k) or "")}
+    if not changes:
+        return {"message": "변경된 내용이 없습니다.", "changed": 0}
+    if "model_name" in changes or "ajin_no" in changes:       # 같은 모델 안에서 AJIN No 중복 방지
+        mdl = changes.get("model_name", mold.get("model_name"))
+        aj = changes.get("ajin_no", mold.get("ajin_no"))
+        same = supabase.table("molds").select("id, ajin_no").eq("model_name", mdl).execute().data or []
+        if any(r["id"] != mold_id and str(r.get("ajin_no") or "") == aj for r in same):
+            raise HTTPException(status_code=409, detail=f"[{mdl}] 에 AJIN No {aj} 금형이 이미 있습니다.")
+    ts = now_iso()
+    actor = user.get("initial") or ""
+    upd = dict(changes)
+    upd["updated_by"], upd["updated_at"] = actor, ts
+    supabase.table("molds").update(upd).eq("id", mold_id).execute()
+    if _v5("edits"):
+        try:
+            supabase.table("mold_edits").insert([
+                {"mold_id": mold_id, "batch_at": ts, "field": k, "old_value": mold.get(k) or "", "new_value": v, "edited_by": actor}
+                for k, v in changes.items()
+            ]).execute()
+        except Exception:
+            pass
+    _MODELS_CACHE.clear()
+    return {"message": "금형정보를 수정했습니다. (" + ", ".join(EDIT_FIELDS[k] for k in changes) + ")", "changed": len(changes), "mold_id": mold_id}
 
 
 REPORT_COLS = "id, model_name, model_name2, ajin_no, mold_no, dw_no, part_description, current_warehouse, core_status, sort_order"
@@ -1077,11 +1177,11 @@ def list_export_files(user: Dict[str, Any] = Depends(get_current_user)):
         rows = (
             _files_table().select("*").order("updated_at", desc=True).limit(300).execute().data or []
         )
-        rows = [{k: r.get(k) for k in ("id", "name", "status", "item_count", "created_by", "updated_by", "updated_at", "finalized_by", "finalized_at")}
+        rows = [{k: r.get(k) for k in ("id", "name", "status", "item_count", "created_by", "updated_by", "updated_at", "finalized_by", "finalized_at", "moved_at", "moved_by")}
                 for r in rows if not r.get("deleted_at")][:200]
     except Exception as e:
         raise HTTPException(status_code=500, detail="저장 파일 테이블이 없습니다. supabase_migration_v4.sql을 Supabase SQL Editor에서 1회 실행해 주세요. (" + str(e)[:80] + ")")
-    return {"files": rows}
+    return {"files": rows, "moved_supported": _v5("moved")}
 
 
 @app.get("/api/export/files/{file_id}")
@@ -1094,8 +1194,8 @@ def get_export_file(file_id: int, user: Dict[str, Any] = Depends(get_current_use
         items = _apply_dests(_export_items([i["id"] for i in stored], user), dests) if stored else []
     except HTTPException:
         items = []                                   # 모든 금형이 삭제된 경우
-    keep = {k: f.get(k) for k in ("id", "name", "status", "item_count", "created_by", "updated_at", "finalized_by", "finalized_at")}
-    return {"file": keep, "items": [{k: m.get(k) for k in ("id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "qty", "weight", "sort_order", "dest")} for m in items]}
+    keep = {k: f.get(k) for k in ("id", "name", "status", "item_count", "created_by", "updated_at", "finalized_by", "finalized_at", "moved_at", "moved_by")}
+    return {"file": keep, "moved_supported": _v5("moved"), "items": [{k: m.get(k) for k in ("id", "model_name", "model_name2", "ajin_no", "mold_no", "part_description", "current_warehouse", "qty", "weight", "sort_order", "dest")} for m in items]}
 
 
 @app.post("/api/export/files/save")
@@ -1129,36 +1229,66 @@ def save_export_file(payload: ExportFileIn, user: Dict[str, Any] = Depends(get_c
     return {"message": f"[{name}] (임시) 저장 완료 · {len(items)}건", "id": fid, "name": name, "status": "임시"}
 
 
-@app.post("/api/export/files/{file_id}/finalize")
-def finalize_export_file(file_id: int, payload: ExportFileIn, user: Dict[str, Any] = Depends(get_current_user)):
-    """최종저장: 같은 파일 이름으로 (최종) 상태 저장 + 이동처(수정한 보관위치)로 금형 이동"""
-    _files_guard(user)
-    cur = _file_or_404(file_id)
-    if cur["status"] == "최종":
-        raise HTTPException(status_code=400, detail="이미 최종 저장된 파일입니다.")
-    items = _clean_items(payload.items)
-    name = cur["name"]                                   # 파일 이름은 그대로 유지
+def _apply_file_moves(items: List[Dict[str, Any]], name: str, user: Dict[str, Any], why: str) -> int:
+    """파일의 이동처(dest)대로 금형 이동 실행. 이동처 검사를 먼저 모두 마친 뒤 이동 (일부만 이동되는 것 방지)"""
     mold_rows = supabase.table("molds").select("id, current_warehouse").in_("id", [i["id"] for i in items]).execute().data or []
     cur_wh = {m["id"]: (m.get("current_warehouse") or "") for m in mold_rows}
     groups: Dict[str, List[int]] = {}
     for it in items:
-        if it["id"] in cur_wh and it["dest"] and it["dest"] != cur_wh[it["id"]]:
+        if it["id"] in cur_wh and it.get("dest") and it["dest"] != cur_wh[it["id"]]:
             groups.setdefault(it["dest"], []).append(it["id"])
-    # 이동처가 올바른지 먼저 모두 검사 (일부만 이동되는 것 방지)
     active = {r["name"] for r in (supabase.table("locations").select("name").eq("is_active", True).execute().data or [])}
     bad = [d for d in groups if d not in active]
     if bad:
         raise HTTPException(status_code=400, detail="등록되지 않았거나 비활성인 이동처가 있습니다: " + ", ".join(bad))
     moved = 0
     for dest, ids in groups.items():
-        bulk_move_molds(BulkMoveRequest(mold_ids=ids, to_warehouse=dest, core_status=None, memo=f"출고파일 [{name}] 최종저장"), user)
+        bulk_move_molds(BulkMoveRequest(mold_ids=ids, to_warehouse=dest, core_status=None, memo=f"출고파일 [{name}] {why}"), user)
         moved += len(ids)
+    return moved
+
+
+@app.post("/api/export/files/{file_id}/finalize")
+def finalize_export_file(file_id: int, payload: ExportFileIn, user: Dict[str, Any] = Depends(get_current_user)):
+    """최종저장: 같은 파일 이름으로 (최종) 저장. move=True 면 이동처로 금형 이동까지 / False 면 일반저장(나중에 금형이동 가능)"""
+    _files_guard(user)
+    cur = _file_or_404(file_id)
+    if cur["status"] == "최종":
+        raise HTTPException(status_code=400, detail="이미 최종 저장된 파일입니다.")
+    items = _clean_items(payload.items)
+    name = cur["name"]                                   # 파일 이름은 그대로 유지
+    has_moved = _v5("moved")
+    if not payload.move and not has_moved:
+        raise HTTPException(status_code=400, detail="일반저장을 쓰려면 Supabase SQL Editor에서 supabase_migration_v6.sql을 1회 실행해 주세요.")
+    moved = _apply_file_moves(items, name, user, "최종저장") if payload.move else 0
     ts = now_iso()
-    _files_table().update({
+    upd: Dict[str, Any] = {
         "status": "최종", "items": items, "item_count": len(items),
         "updated_by": user["initial"], "updated_at": ts, "finalized_by": user["initial"], "finalized_at": ts,
-    }).eq("id", file_id).execute()
-    return {"message": f"[{name}] (최종) 저장 완료 · 금형 {moved}건 이동", "id": file_id, "name": name, "status": "최종", "moved": moved}
+    }
+    if has_moved:
+        upd["moved_at"], upd["moved_by"] = (ts, user["initial"]) if payload.move else (None, None)
+    _files_table().update(upd).eq("id", file_id).execute()
+    msg = f"[{name}] (최종) 저장 완료 · 금형 {moved}건 이동" if payload.move else f"[{name}] (최종) 일반저장 완료 · 금형 이동은 하지 않았습니다. (나중에 불러와서 [금형이동] 가능)"
+    return {"message": msg, "id": file_id, "name": name, "status": "최종", "moved": moved, "moved_done": bool(payload.move)}
+
+
+@app.post("/api/export/files/{file_id}/move")
+def move_export_file(file_id: int, user: Dict[str, Any] = Depends(get_current_user)):
+    """일반저장된 최종 파일을 나중에 불러와 금형 이동 실행 (이미 이동했으면 차단)"""
+    _files_guard(user)
+    f = _file_or_404(file_id)
+    if f["status"] != "최종":
+        raise HTTPException(status_code=400, detail="최종 저장된 파일만 금형 이동을 실행할 수 있습니다.")
+    if not _v5("moved"):
+        raise HTTPException(status_code=400, detail="supabase_migration_v6.sql을 1회 실행해야 사용할 수 있습니다.")
+    if f.get("moved_at"):
+        raise HTTPException(status_code=409, detail="이미 금형 이동이 완료된 파일입니다.")
+    items = _clean_items([ExportItemIn(**i) for i in (f.get("items") or [])])
+    moved = _apply_file_moves(items, f["name"], user, "금형이동")
+    ts = now_iso()
+    _files_table().update({"moved_at": ts, "moved_by": user["initial"], "updated_by": user["initial"], "updated_at": ts}).eq("id", file_id).execute()
+    return {"message": f"[{f['name']}] 금형 {moved}건을 이동했습니다.", "moved": moved, "moved_at": ts, "moved_by": user["initial"]}
 
 
 @app.delete("/api/export/files/{file_id}")
@@ -1273,9 +1403,19 @@ def get_mold_detail(mold_id: int, user: Dict[str, Any] = Depends(get_current_use
         return (supabase.table("transfer_history").select("from_warehouse, to_warehouse, core_status, memo, actor_initial, created_at")
                 .eq("mold_id", mold_id).order("created_at", desc=True).limit(30).execute().data or [])
 
-    fs = [_POOL.submit(f) for f in (q_parts, q_photos, q_memos, q_hist)]   # 4개 조회를 동시에
-    parts, photos, memos, history = [f.result() for f in fs]
-    return {"mold": mold, "parts": parts, "photos": photos, "memos": memos, "history": history}
+    def q_edits():
+        if not _v5("edits"):
+            return []
+        try:
+            return (supabase.table("mold_edits").select("batch_at, field, old_value, new_value, edited_by")
+                    .eq("mold_id", mold_id).order("batch_at", desc=True).limit(100).execute().data or [])
+        except Exception:
+            return []
+
+    fs = [_POOL.submit(f) for f in (q_parts, q_photos, q_memos, q_hist, q_edits)]   # 5개 조회를 동시에
+    parts, photos, memos, history, edits = [f.result() for f in fs]
+    mold["info_edit"] = _edit_group(edits)
+    return {"mold": mold, "parts": parts, "photos": photos, "memos": memos, "history": history, "edits": edits}
 
 
 @app.delete("/api/photos/{photo_id}")

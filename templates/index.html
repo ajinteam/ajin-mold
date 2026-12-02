@@ -487,7 +487,7 @@
             <span class="btngrp"><button class="mini" onclick="showAllParts()">하위 품목 전체보기</button><button class="mini" onclick="hideAllParts()">하위 품목 해제</button></span>
           </span>
         </div>
-        <details class="help" style="margin:0 0 8px;"><summary>목록 사용법</summary>ID 칸을 누르면 금형이 선택되어 위쪽 [이동 저장]에 쓰입니다. [품목정보 / 상세정보 / 사진정보 / 메모]는 해당 창이 열리고, 메모 옆 [편집]은 가장 최근 메모를 바로 수정합니다. 뒤로가기 버튼으로 열린 창을 닫을 수 있습니다.</details>
+        <details class="help" style="margin:0 0 8px;"><summary>목록 사용법</summary>ID 칸을 누르면 금형이 선택되어 위쪽 [이동 저장]에 쓰입니다. [품목정보 / 상세정보 / 사진정보 / 메모]는 해당 창이 열리고, [편집]은 금형정보(모델명·AJIN·도번·부품 설명·상태)를 고치는 창을 엽니다. 뒤로가기 버튼으로 열린 창을 닫을 수 있습니다.</details>
         <div class="tblwrap">
           <table class="mt">
             <thead>
@@ -513,6 +513,7 @@
         <div class="btnrow">
           <button id="btnSaveTemp" onclick="saveTemp()">임시저장</button>
           <button id="btnSaveFinal" class="primary" onclick="saveFinal()">최종저장</button>
+          <button id="btnMoveFile" class="hidden" onclick="moveFile()">금형이동</button>
           <button onclick="toggleFiles()">불러오기</button>
           <button onclick="newWork()">새로고침</button>
         </div>
@@ -1139,6 +1140,12 @@ async function resetFilters() {
 function fmtAjin(a) { const t = String(a == null ? "" : a).trim(); return !t ? "" : (t.includes("#") ? t : "#" + t); }
 function shortDt(t) { const d = new Date(t); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()}`; }
 // 메모 수정 이력 칩: 마우스를 올리거나(폰은 터치) 이전 내용 → 수정 내용, 수정자 이니셜, 일시를 보여줌
+const canEditInfo = () => CURRENT_USER && CURRENT_USER.role !== "vendor";
+function infoEditChip(e) {
+  if (!e || !e.by) return "";
+  const data = encodeURIComponent(JSON.stringify({ k: "info", c: e.changes || [], by: e.by, at: e.at }));
+  return `<span class="edtip" tabindex="0" data-tip="${data}">✎ 정보수정</span>`;
+}
 function memoEditChip(e) {
   if (!e || !e.edited_by) return "";
   const data = encodeURIComponent(JSON.stringify({ p: e.prev_memo || "", n: e.memo || "", ps: e.prev_status || "", ns: e.core_status || "", by: e.edited_by, at: e.edited_at }));
@@ -1148,6 +1155,16 @@ function memoEditChip(e) {
   const tip = () => document.getElementById("tip");
   function show(el) {
     let d; try { d = JSON.parse(decodeURIComponent(el.dataset.tip)); } catch (e) { return; }
+    if (d.k === "info") {
+      const t0 = tip();
+      t0.innerHTML = `<div class="tl">금형정보 수정 이력</div>` + d.c.map(x => `<div><span class="tl">${esc(x.f)}</span> <del>${esc(x.o || "(없음)")}</del> → <ins>${esc(x.n || "(없음)")}</ins></div>`).join("") +
+        `<div class="tl" style="margin-top:4px;">${esc(d.by)} · ${esc(fmtDt(d.at))}</div>`;
+      t0.style.display = "block";
+      const r0 = el.getBoundingClientRect(), w0 = t0.offsetWidth, h0 = t0.offsetHeight;
+      t0.style.left = Math.max(8, Math.min(window.innerWidth - w0 - 8, r0.left)) + "px";
+      t0.style.top = (r0.top - h0 - 8 > 8 ? r0.top - h0 - 8 : r0.bottom + 8) + "px";
+      return;
+    }
     const st = (d.ps || d.ns) && d.ps !== d.ns ? `<div><span class="tl">상태</span> <del>${esc(d.ps || "-")}</del> → <ins>${esc(d.ns || "-")}</ins></div>` : "";
     const t = tip();
     t.innerHTML = `<div class="tl">메모 수정 이력</div><div><span class="tl">이전</span> <del>${esc(d.p || "(없음)")}</del></div><div><span class="tl">수정</span> <ins>${esc(d.n)}</ins></div>${st}<div class="tl" style="margin-top:4px;">${esc(d.by)} · ${esc(fmtDt(d.at))}</div>`;
@@ -1179,7 +1196,7 @@ function lastByHtml(m) {
 function syncRow(mold) {
   const row = CURRENT_MOLDS.find(x => x.id === mold.id);
   if (!row) return;
-  ["core_status", "status_memo", "updated_by", "updated_at", "moved_by", "moved_at", "photo_by", "photo_at", "memo_by", "memo_at"].forEach(k => { if (k in mold) row[k] = mold[k]; });
+  ["core_status", "status_memo", "info_edit", "model_name", "model_name2", "ajin_no", "dw_no", "mold_no", "part_description", "updated_by", "updated_at", "moved_by", "moved_at", "photo_by", "photo_at", "memo_by", "memo_at"].forEach(k => { if (k in mold) row[k] = mold[k]; });
   renderMoldTable();
 }
 
@@ -1199,7 +1216,7 @@ function moldRowHtml(m) {
         ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
         <button onclick="openDetail(${m.id})">상세정보</button>
         <button onclick="openPhotos(${m.id})">사진정보</button>
-        <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button><button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>${memoEditChip(m.memo_edit)}
+        <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>${memoEditChip(m.memo_edit)}${canEditInfo() ? `<button onclick="openEdit(${m.id})" title="금형정보 편집">편집</button>` : ""}${infoEditChip(m.info_edit)}
       </div></div></td>
     <td data-label="최종 변경자">${lastByHtml(m)}</td>
   </tr>`;
@@ -1282,7 +1299,7 @@ function qrCardHtml(m) {
       ${m.part_count > 1 ? `<button onclick="openItems(${m.id})">품목정보</button>` : ""}
       <button onclick="openDetail(${m.id})">상세정보</button>
       <button onclick="openPhotos(${m.id})">사진정보</button>
-      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button><button onclick="editLatestMemo(${m.id})" title="최근 메모 편집">편집</button>${memoEditChip(m.memo_edit)}
+      <button onclick="openMemo(${m.id})">메모${m.status_memo ? " ●" : ""}</button>${memoEditChip(m.memo_edit)}${canEditInfo() ? `<button onclick="openEdit(${m.id})" title="금형정보 편집">편집</button>` : ""}${infoEditChip(m.info_edit)}
     </div></div>`;
 }
 
@@ -1732,15 +1749,8 @@ let MEMO_ID = null;
 
 let MEMO_EDIT = null, MEMO_D = null;
 function canEditMemo(x) { return CURRENT_USER.role === "master" || (x.actor_initial && x.actor_initial === CURRENT_USER.initial); }
-let MEMO_AUTO = false;
 function memoHtml(d) {
   MEMO_D = d;
-  if (MEMO_AUTO) {                                   // [편집] 버튼으로 들어오면 가장 최근 메모를 바로 편집 상태로
-    MEMO_AUTO = false;
-    const f = (d.memos || [])[0];
-    if (f && canEditMemo(f)) MEMO_EDIT = f.id;
-    else setTimeout(() => toast(f ? "작성자 본인 또는 마스터만 편집할 수 있습니다." : "편집할 메모가 없습니다."), 80);
-  }
   const memos = (d.memos || []).map(x => {
     if (MEMO_EDIT === x.id) return `<li><b>${esc(x.actor_initial)}</b> <span class="muted">${esc(fmtDt(x.created_at))}</span>
       <input id="editStatus" type="text" value="${esc(x.core_status)}" style="margin:6px 0;">
@@ -1792,9 +1802,38 @@ async function deleteMemo(mid) {
   await refreshAfterMemoChange(MEMO_ID);
 }
 
-function editLatestMemo(id) {
-  MEMO_ID = id; MEMO_EDIT = null; MEMO_AUTO = true;
-  openMoldWindow(id, "메모", true, memoHtml, true);
+// ---------- 금형정보 편집 (이전/수정/이니셜/날짜는 [✎ 정보수정]에 마우스를 올리면 표시) ----------
+const EDIT_LABELS = [["model_name", "모델명1"], ["model_name2", "모델명2"], ["ajin_no", "AJIN No"], ["dw_no", "D.W No"], ["mold_no", "MOLD No"], ["part_description", "부품 설명"], ["core_status", "금형/코어 상태"]];
+let EDIT_ID = null;
+function editHtml(d) {
+  const m = d.mold;
+  const rows = EDIT_LABELS.map(([k, l]) => `<div class="fld"><span>${l}</span><input id="ed_${k}" type="text" value="${esc(k === "ajin_no" ? fmtAjin(m[k]) : m[k])}"></div>`).join("");
+  const byBatch = {};
+  (d.edits || []).forEach(x => { (byBatch[x.batch_at] = byBatch[x.batch_at] || { by: x.edited_by, rows: [] }).rows.push(x); });
+  const hist = Object.keys(byBatch).sort().reverse().map(k => `<li><b>${esc(byBatch[k].by)}</b> <span class="muted">${esc(fmtDt(k))}</span>` +
+    byBatch[k].rows.map(x => `<div class="small"><span class="muted">${esc((EDIT_LABELS.find(l => l[0] === x.field) || [0, x.field])[1])}</span> <del style="color:#b91c1c">${esc(x.old_value || "(없음)")}</del> → <ins style="color:#15803d;text-decoration:none">${esc(x.new_value || "(없음)")}</ins></div>`).join("") + "</li>").join("");
+  return `${rows}
+    <div class="btnrow" style="margin:8px 0 6px;"><button class="primary" onclick="saveEdit()">💾 저장 (${esc(CURRENT_USER.initial)})</button></div>
+    <h4 style="margin:12px 0 2px;">편집 이력</h4><ul class="log">${hist || '<li class="muted">편집 이력이 없습니다.</li>'}</ul>
+    <details class="help"><summary>도움말</summary>바뀐 항목만 저장되고, 저장하면 이전 내용·수정 내용·수정자 이니셜·날짜가 기록되어 목록의 '✎ 정보수정' 표시에 마우스를 올리면(휴대폰은 터치) 보입니다. 보관위치는 [이동 저장]으로, 하위 품목은 엑셀 재업로드로 바꿉니다. 같은 금형을 엑셀로 다시 업로드하면 엑셀 내용으로 덮어써집니다.</details>`;
+}
+function openEdit(id) {
+  EDIT_ID = id;
+  openMoldWindow(id, "금형정보 편집", true, editHtml, true);
+}
+async function saveEdit() {
+  const id = EDIT_ID, body = {};
+  EDIT_LABELS.forEach(([k]) => { body[k] = document.getElementById("ed_" + k).value; });
+  const res = await fetch("/api/molds/" + id, { method: "PUT", headers: authHeaders(), body: JSON.stringify(body) });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "저장 실패");
+  toast(data.message);
+  if (!data.changed) return;
+  Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
+  const d = await getDetail(id, true);
+  syncRow(d.mold);
+  if (EDIT_ID === id && LAYERS.includes("modal")) setModalBody(moldHead(d.mold) + editHtml(d));
+  loadModels && loadModels();
 }
 
 function openMemo(id) {
@@ -1904,10 +1943,18 @@ function scopeName() {
 function renderFileBar() {
   const t = document.getElementById("fileTitle");
   if (!t) return;
-  t.innerHTML = (CUR_FILE ? `📄 ${esc(CUR_FILE.name)} <span class="${isFinal() ? "tag-fin" : "tag-tmp"}">(${esc(CUR_FILE.status)})</span>` : "작업 목록") +
+  t.innerHTML = (CUR_FILE ? `📄 ${esc(CUR_FILE.name)} <span class="${isFinal() ? "tag-fin" : "tag-tmp"}">(${esc(CUR_FILE.status)})</span>${isFinal() ? (CUR_FILE.moved ? ' <span class="tag-fin">· 금형이동 완료</span>' : ' <span class="tag-tmp">· 금형 미이동</span>') : ""}` : "작업 목록") +
     (isDirty() ? ' <span class="unsaved">저장되지 않음</span>' : "");
   updateBasketBadge();
-  document.getElementById("fileMeta").textContent = isFinal() ? "최종 저장됨 · 수정 불가 (출력만 가능)" : CUR_FILE ? "수정 후 [임시저장]으로 같은 파일에 저장" : "";
+  document.getElementById("fileMeta").textContent = isFinal() ? (CUR_FILE.moved ? "최종 저장됨 · 금형 이동 완료 · 수정 불가 (출력만 가능)" : "최종 저장됨 · 수정 불가 · 아직 금형 이동 전입니다 ([금형이동]으로 실행)") : CUR_FILE ? "수정 후 [임시저장]으로 같은 파일에 저장" : "";
+  const mb = document.getElementById("btnMoveFile");
+  mb.classList.toggle("hidden", !isFinal());
+  if (isFinal()) {
+    const n = BASKET.filter(x => x.dest && x.dest !== x.current_warehouse).length;
+    mb.disabled = !!CUR_FILE.moved || !n;
+    mb.textContent = CUR_FILE.moved ? "금형이동 완료 ✓" : "금형이동";
+    mb.title = CUR_FILE.moved ? "이미 금형 이동이 완료된 파일입니다" : n ? `${n}건 이동 가능` : "이동할 금형이 없습니다";
+  }
   document.getElementById("btnSaveTemp").disabled = isFinal();
   document.getElementById("btnSaveFinal").disabled = isFinal();
 }
@@ -1935,8 +1982,8 @@ function clearBasket() {
 
 
 // ---------- 저장 파일 (Supabase): 임시 → 편집 → 최종(금형 이동) ----------
-let FILES = [];
-const fileTag = st => `<span class="${st === "최종" ? "tag-fin" : "tag-tmp"}">(${esc(st)})</span>`;
+let FILES = [], MOVED_SUP = false;
+const fileTag = (st, f) => `<span class="${st === "최종" ? "tag-fin" : "tag-tmp"}">(${esc(st)})</span>` + (st === "최종" && f && f.moved_supported ? (f.moved_at ? ' <span class="tag-fin small">이동완료</span>' : ' <span class="tag-tmp small">미이동</span>') : "");
 const basketPayload = () => BASKET.map(x => ({ id: x.id, dest: x.dest || "" }));
 
 async function refreshFiles() {
@@ -1946,8 +1993,9 @@ async function refreshFiles() {
   const data = await safeJson(res);
   if (!res.ok) { body.innerHTML = `<tr><td colspan="5" class="muted">${esc(data.detail || "목록을 불러오지 못했습니다.")}</td></tr>`; return; }
   FILES = data.files || [];
+  MOVED_SUP = !!data.moved_supported;
   body.innerHTML = FILES.length ? FILES.map(f => `<tr>
-      <td data-label="파일 이름">${esc(f.name)} ${fileTag(f.status)}</td><td data-label="건수">${f.item_count}건</td>
+      <td data-label="파일 이름">${esc(f.name)} ${fileTag(f.status, { ...f, moved_supported: MOVED_SUP })}</td><td data-label="건수">${f.item_count}건</td>
       <td data-label="수정">${esc(f.updated_by)} <span class="muted small">${esc(fmtDt(f.updated_at))}</span></td>
       <td><button class="mini" onclick="loadFile(${f.id})">불러오기</button></td>
       <td><button class="mini danger" onclick="deleteFile(${f.id})">삭제</button></td></tr>`).join("")
@@ -2025,14 +2073,38 @@ async function saveFinal() {
   if (!BASKET.length) return alert("임시저장 폴더가 비어 있습니다.");
   if (!CUR_FILE && !(await saveTemp())) return;      // 아직 파일로 저장 전이면 먼저 이름을 입력해 임시저장
   const moves = BASKET.filter(x => x.dest && x.dest !== x.current_warehouse);
-  const msg = `[${CUR_FILE.name}] 파일을 (최종)으로 저장합니다.\n\n` +
-    `· 전체 ${BASKET.length}건 중 ${moves.length}건의 금형이 입력한 보관위치로 이동됩니다.\n` +
-    `· 최종 저장 후에는 파일을 수정할 수 없습니다.\n\n진행할까요?`;
-  if (!confirm(msg)) return;
-  const res = await fetch(`/api/export/files/${CUR_FILE.id}/finalize`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: CUR_FILE.id, name: CUR_FILE.name, items: basketPayload() }) });
+  openModal("최종저장 · " + CUR_FILE.name, `<div style="line-height:1.7;">
+      <div>전체 <b>${BASKET.length}건</b> 중 입력한 보관위치로 바뀌는 금형은 <b>${moves.length}건</b>입니다.</div>
+      <div class="muted small">최종 저장 후에는 파일을 수정할 수 없습니다. 어느 방식으로 저장할까요?</div></div>
+    <div class="btnrow" style="margin-top:12px;">
+      <button class="primary" onclick="doFinal(true)">금형이동 저장 (${moves.length}건 이동)</button>
+      <button onclick="doFinal(false)">일반저장 (이동 안 함)</button>
+    </div>
+    <details class="help" open><summary>도움말</summary><b>금형이동 저장</b>: 최종 저장과 동시에 금형을 이동처로 옮기고 이동 이력을 남깁니다.<br><b>일반저장</b>: 파일만 (최종)으로 저장하고 금형은 옮기지 않습니다. 나중에 저장된 파일을 불러와 [금형이동]을 눌러 이동할 수 있습니다.</details>`, null, "", false);
+}
+
+async function doFinal(move) {
+  closeModal();
+  const res = await fetch(`/api/export/files/${CUR_FILE.id}/finalize`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: CUR_FILE.id, name: CUR_FILE.name, items: basketPayload(), move }) });
   const data = await safeJson(res);
   if (!res.ok) return alert(data.detail || "최종 저장 실패");
-  CUR_FILE = { id: data.id, name: data.name, status: "최종" };
+  CUR_FILE = { id: data.id, name: data.name, status: "최종", moved: !!data.moved_done };
+  Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
+  await refreshBasket();
+  markSaved(); saveBasket(); renderBasket(); refreshFiles();
+  toast(data.message);
+  if (LIST.loaded) loadMolds(true, true);
+}
+
+// 일반저장된 최종 파일을 나중에 불러와서 금형 이동 실행
+async function moveFile() {
+  if (!isFinal() || CUR_FILE.moved) return;
+  const moves = BASKET.filter(x => x.dest && x.dest !== x.current_warehouse);
+  if (!confirm(`[${CUR_FILE.name}] 파일의 이동처대로 금형 ${moves.length}건을 이동합니다.\n이동 후에는 되돌릴 수 없습니다. 진행할까요?`)) return;
+  const res = await fetch(`/api/export/files/${CUR_FILE.id}/move`, { method: "POST", headers: authHeaders() });
+  const data = await safeJson(res);
+  if (!res.ok) return alert(data.detail || "금형 이동 실패");
+  CUR_FILE.moved = true;
   Object.keys(DETAIL_CACHE).forEach(k => delete DETAIL_CACHE[k]);
   await refreshBasket();
   markSaved(); saveBasket(); renderBasket(); refreshFiles();
@@ -2046,7 +2118,7 @@ async function loadFile(id) {
   const data = await safeJson(res);
   if (!res.ok) return alert(data.detail || "불러오기 실패");
   BASKET = (data.items || []).map(m => { const o = {}; BASKET_FIELDS.concat(["qty", "weight"]).forEach(k => o[k] = m[k]); if (o.dest === o.current_warehouse) o.dest = ""; return o; });
-  CUR_FILE = { id: data.file.id, name: data.file.name, status: data.file.status };
+  CUR_FILE = { id: data.file.id, name: data.file.name, status: data.file.status, moved: data.moved_supported === false ? true : !!data.file.moved_at };
   sortBasket(); markSaved(); saveBasket(); renderBasket();
   document.getElementById("filesPanel").classList.add("hidden");
   toast(`[${CUR_FILE.name}] (${CUR_FILE.status}) 불러옴 · ${BASKET.length}건` + (isFinal() ? " · 최종 파일은 출력만 가능합니다." : ""));
