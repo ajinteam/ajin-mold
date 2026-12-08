@@ -1682,6 +1682,11 @@ async def upload_mold_photo(
 
 @app.get("/api/health")
 def health_ping():
+    """Supabase 무료 플랜 7일 미사용 일시정지 방지: 3일마다 호출되어 DB에 실제 읽기/쓰기를 남김"""
     ts = now_iso()
-    supabase.table("health_ping").upsert({"id": 1, "last_ping": ts}).execute()
-    return {"status": "ok", "last_ping": ts}
+    try:
+        supabase.table("health_ping").upsert({"id": 1, "last_ping": ts}).execute()
+        return {"status": "ok", "last_ping": ts}
+    except Exception:
+        supabase.table("molds").select("id").limit(1).execute()     # health_ping 테이블이 없어도 DB 조회는 수행
+        return {"status": "ok(read)", "last_ping": ts}

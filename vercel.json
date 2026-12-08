@@ -4,10 +4,24 @@
     {
       "src": "api/index.py",
       "use": "@vercel/python",
-      "config": { "includeFiles": ["app/**", "templates/**"] }
+      "config": {
+        "includeFiles": [
+          "app/**",
+          "templates/**"
+        ]
+      }
     }
   ],
   "routes": [
-    { "src": "/(.*)", "dest": "api/index.py" }
+    {
+      "src": "/(.*)",
+      "dest": "api/index.py"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/index?__path=/api/health",
+      "schedule": "0 1 */3 * *"
+    }
   ]
 }
